@@ -1,20 +1,22 @@
 use lazy_static::lazy_static;
 use pest::{
-    Parser,
-    error::ErrorVariant,
+    Parser, Span,
     iterators::{Pair, Pairs},
     pratt_parser::{Assoc, Op, PrattParser},
 };
 use pest_derive::Parser;
 
-use crate::ast::{BinOp, Equation, Expr, ExprVariant, File, Ident, Literal, Node, Type, UnOp, Var};
+use crate::{
+    ast::{
+        BinOp, Equation, Expr, ExprVariant, File, Ident, Literal, Node, NodeSignature,
+        SpannedIdent, UnOp, Var, VarType,
+    },
+    error::{Error, Result},
+};
 
 #[derive(Parser, Debug)]
 #[grammar = "grammar.pest"]
 struct RusyParser;
-
-pub type Error = pest::error::Error<Rule>;
-pub type Result<T> = std::result::Result<T, Box<Error>>;
 
 lazy_static! {
     static ref PRATT_PARSER: PrattParser<Rule> = {
@@ -117,7 +119,7 @@ impl<'a> Parse<'a> for Expr<'a> {
                 let variant = match primary.as_rule() {
                     Rule::expr => return Self::parse(primary),
                     Rule::literal => Literal::parse(primary).map(ExprVariant::Lit),
-                    Rule::ident => Ok(ExprVariant::Ident(primary.as_str().to_owned())),
+                    Rule::ident => Ok(ExprVariant::Ident(Ident::parse(primary)?)),
                     Rule::if_then_else => parse_if_then_else(primary),
                     Rule::fun_call => parse_fun_call(primary),
                     Rule::tuple => Expr::parse_list(primary.into_inner()).map(ExprVariant::Tuple),
@@ -127,28 +129,39 @@ impl<'a> Parse<'a> for Expr<'a> {
                 Ok(Self::new(variant?, span))
             })
             .map_infix(|lhs, op, rhs| {
-                let span = op.as_span();
-                let op = match op.as_rule() {
-                    Rule::PLUS => BinOp::Plus,
-                    Rule::MINUS => BinOp::Minus,
-                    Rule::MUL => BinOp::Mul,
-                    Rule::DIV => BinOp::Div,
-                    Rule::GT => BinOp::Gt,
-                    Rule::GE => BinOp::Ge,
-                    Rule::LT => BinOp::Lt,
-                    Rule::LE => BinOp::Le,
-                    Rule::EQUAL => BinOp::Eq,
-                    Rule::NEQ => BinOp::Neq,
-                    Rule::AND => BinOp::And,
-                    Rule::OR => BinOp::Or,
-                    Rule::MOD => BinOp::Mod,
-                    Rule::ARROW => BinOp::Arrow,
-                    Rule::FBY => BinOp::Fby,
-                    Rule::IMPL => BinOp::Impl,
-                    rule => unreachable!("rule {rule:?} should not appar here"),
-                };
+                fn aux<'a>(lhs: Expr<'a>, op: Rule, span: Span<'a>, rhs: Expr<'a>) -> Expr<'a> {
+                    let op = match op {
+                        Rule::PLUS => BinOp::Plus,
+                        Rule::MINUS => BinOp::Minus,
+                        Rule::MUL => BinOp::Mul,
+                        Rule::DIV => BinOp::Div,
+                        Rule::GT => BinOp::Gt,
+                        Rule::GE => BinOp::Ge,
+                        Rule::LT => BinOp::Lt,
+                        Rule::LE => BinOp::Le,
+                        Rule::EQUAL => BinOp::Eq,
+                        Rule::NEQ => BinOp::Neq,
+                        Rule::AND => BinOp::And,
+                        Rule::OR => BinOp::Or,
+                        Rule::MOD => BinOp::Mod,
+                        Rule::ARROW => BinOp::Arrow,
+                        Rule::IMPL => BinOp::Impl,
+                        Rule::FBY => {
+                            let rhs_span = rhs.span();
+                            return aux(
+                                lhs,
+                                Rule::ARROW,
+                                span,
+                                Expr::new(ExprVariant::un_op(UnOp::Pre, rhs), rhs_span),
+                            );
+                        }
+                        rule => unreachable!("rule {rule:?} should not appar here"),
+                    };
 
-                Ok(Self::new(ExprVariant::bin_op(op, lhs?, rhs?), span))
+                    Expr::new(ExprVariant::bin_op(op, lhs, rhs), span)
+                }
+
+                Ok(aux(lhs?, op.as_rule(), op.as_span(), rhs?))
             })
             .map_prefix(|op, e| {
                 let span = op.as_span();
@@ -182,8 +195,8 @@ impl<'a> Parse<'a> for Node<'a> {
 
     fn parse(input: Pair<'a, Rule>) -> Result<Self> {
         match_inner!(input = [Rule::NODE, _ as name, _ as input_args, Rule::RETURNS, _ as output_args, _ as local_vars, Rule::LET, _ as body, Rule::TEL] => {
-            let span = name.as_span();
-            let name = Ident::parse(name)?;
+            let name = SpannedIdent::parse(name)?;
+
             let input_args = Var::parse_param_list(input_args.into_inner())?;
             let output_args = Var::parse_param_list(output_args.into_inner())?;
 
@@ -195,9 +208,11 @@ impl<'a> Parse<'a> for Node<'a> {
                     Var::parse_param_list(Pairs::single(local_vars))?
                 }})
             };
+
+            let signature = NodeSignature::new(name, input_args, output_args);
             let body = Equation::parse_list(body.into_inner())?;
 
-            Ok(Self::new(name, input_args, output_args, local_vars, body, span))
+            Ok(Self::new(signature,local_vars, body))
         })
     }
 }
@@ -220,8 +235,8 @@ impl<'a> Parse<'a> for File<'a> {
 impl<'a> Var<'a> {
     fn parse_params(input: Pair<'a, Rule>) -> impl Iterator<Item = Result<Self>> {
         enum Iter<'a> {
-            Ok(Type, Pairs<'a, Rule>),
-            Err(Box<Error>),
+            Ok(VarType, Pairs<'a, Rule>),
+            Err(Error),
             Consumed,
         }
         impl<'a> Iterator for Iter<'a> {
@@ -229,8 +244,8 @@ impl<'a> Var<'a> {
             fn next(&mut self) -> Option<Self::Item> {
                 match self {
                     Self::Ok(typ, pairs) => {
-                        let name = pairs.next()?;
-                        Some(Ok(Var::new(name.as_str().to_owned(), *typ, name.as_span())))
+                        let name = SpannedIdent::parse(pairs.next()?).unwrap();
+                        Some(Ok(Var::new(name, *typ)))
                     }
                     Self::Err(_) => match std::mem::replace(self, Self::Consumed) {
                         Self::Err(error) => Some(Err(error)),
@@ -242,7 +257,7 @@ impl<'a> Var<'a> {
         }
 
         match_inner!(input = [_ as names, _ as typ] => {
-            match Type::parse(typ) {
+            match VarType::parse(typ) {
                 Ok(typ) => Iter::Ok(typ, names.into_inner()),
                 Err(error) => Iter::Err(error)
             }
@@ -254,23 +269,16 @@ impl<'a> Var<'a> {
     }
 }
 
-impl<'a> Parse<'a> for Type {
+impl<'a> Parse<'a> for VarType {
     const RULE: Rule = Rule::typ;
 
     fn parse(input: Pair<'a, Rule>) -> Result<Self> {
         match_inner!(input = [_ as typ] => {
             match typ.as_rule() {
-                Rule::BOOL => Ok(Self::TBool),
-                Rule::INT => Ok(Self::TInt),
-                Rule::REAL => Ok(Self::TFloat),
-                _ => {
-                    Err(Error::new_from_span(
-                        ErrorVariant::CustomError {
-                            message: format!("unrecognized type: {}", typ.as_str()),
-                        },
-                        typ.as_span(),
-                    ).into())
-                }
+                Rule::BOOL => Ok(Self::Bool),
+                Rule::INT => Ok(Self::Int),
+                Rule::REAL => Ok(Self::Float),
+                _ => Err(Error::new(format!("unrecognized type: {}", typ.as_str()), typ.as_span()).into())
             }
         })
     }
@@ -286,23 +294,13 @@ impl<'a> Parse<'a> for Literal {
                 Rule::LIT_TRUE => Ok(Literal::LitBool(true)),
                 Rule::float => {
                     let parsed_float = input.as_str().parse().map_err(|_err| {
-                        Error::new_from_span(
-                            ErrorVariant::CustomError {
-                                message: "invalid float literal".to_owned(),
-                            },
-                            input.as_span(),
-                        )
+                        Error::new("invalid float literal", input.as_span())
                     })?;
                     Ok(Literal::LitFloat(parsed_float))
                 }
                 Rule::int => {
                     let parsed_int = input.as_str().parse().map_err(|_err| {
-                        Error::new_from_span(
-                            ErrorVariant::CustomError {
-                                message: "invalid int literal".to_owned(),
-                            },
-                            input.as_span(),
-                        )
+                        Error::new("invalid int literal", input.as_span())
                     })?;
                     Ok(Literal::LitInt(parsed_int))
                 }
@@ -316,7 +314,15 @@ impl<'a> Parse<'a> for Ident {
     const RULE: Rule = Rule::ident;
 
     fn parse(input: Pair<'a, Rule>) -> Result<Self> {
-        Ok(input.as_str().to_owned())
+        Ok(input.as_str().into())
+    }
+}
+impl<'a> Parse<'a> for SpannedIdent<'a> {
+    const RULE: Rule = Rule::ident;
+
+    fn parse(input: Pair<'a, Rule>) -> Result<Self> {
+        let span = input.as_span();
+        Ident::parse(input).map(|ident| Self::new(ident, span))
     }
 }
 
@@ -342,7 +348,7 @@ mod tests {
                 BinOp::Plus,
                 Box::new(make_expr(ExprVariant::UnOp(
                     UnOp::Pre,
-                    Box::new(make_expr(ExprVariant::Ident("x".to_owned())))
+                    Box::new(make_expr(ExprVariant::Ident("x".into())))
                 ))),
                 Box::new(make_expr(ExprVariant::Lit(Literal::LitInt(1))))
             ))
@@ -355,11 +361,11 @@ mod tests {
         assert_eq!(
             eq,
             Equation::new(
-                vec!["x".to_owned()],
+                vec!["x".into()],
                 make_expr(ExprVariant::BinOp(
                     BinOp::Plus,
-                    Box::new(make_expr(ExprVariant::Ident("y".to_owned()))),
-                    Box::new(make_expr(ExprVariant::Ident("z".to_owned())))
+                    Box::new(make_expr(ExprVariant::Ident("y".into()))),
+                    Box::new(make_expr(ExprVariant::Ident("z".into())))
                 )),
                 Span::new("", 0, 0).unwrap()
             )
