@@ -298,14 +298,14 @@ impl<'i> File<'i> {
         Self { nodes }
     }
 
+    pub fn nodes(&self) -> &[Node<'i>] {
+        &self.nodes
+    }
+
     pub fn map<F, U>(self, f: F) -> U
     where
         F: FnOnce(Vec<Node<'i>>) -> U,
     {
         f(self.nodes)
-    }
-
-    pub fn nodes(&self) -> &[Node<'i>] {
-        &self.nodes
     }
 }

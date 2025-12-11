@@ -254,6 +254,13 @@ impl<'i> TypedNode<'i> {
     pub fn equations(&self) -> &[TypedEquation<'i>] {
         &self.equations
     }
+
+    pub fn map<F, U>(self, f: F) -> U
+    where
+        F: FnOnce(NodeSignature<'i>, Vec<Var<'i>>, Vec<TypedEquation<'i>>) -> U,
+    {
+        f(self.signature, self.local_vars, self.equations)
+    }
 }
 
 pub struct TypedFile<'i> {
@@ -267,5 +274,12 @@ impl<'i> TypedFile<'i> {
 
     pub fn nodes(&self) -> &[TypedNode<'i>] {
         &self.nodes
+    }
+
+    pub fn map<F, U>(self, f: F) -> U
+    where
+        F: FnOnce(Vec<TypedNode<'i>>) -> U,
+    {
+        f(self.nodes)
     }
 }

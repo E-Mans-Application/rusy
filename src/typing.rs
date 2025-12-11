@@ -535,20 +535,15 @@ fn type_check_args(span: Span<'_>, expected: &[VarType], actual: &[TypedExpr<'_>
 fn test_type() {
     if let Err(err) = File::parse_str(
         "
-    --comment
-    /* mult /* line comment
-    continud comment */
-    node swap(x: int; y: int; z: int) returns (y_out, x_out: int);
-    let 
-    (x_out, y_out) = (x,5);
-    tel
-    node check (x: int; y: int) returns (OK: bool; t: real);
-            let
-            (OK, t) = check(swap((x,(y, 0))));
-            tel",
+    node t(x: int) returns (y, z: int); let
+  y = z;
+  z = pre y;
+tel",
     )
     .unwrap()
     .typed()
+    .unwrap()
+    .schedule()
     {
         println!("{err}");
     }
