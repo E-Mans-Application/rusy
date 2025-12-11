@@ -117,16 +117,22 @@ impl<'i> Parse<'i> for Expr<'i> {
             .map_primary(|primary| {
                 let span = primary.as_span();
                 let variant = match primary.as_rule() {
-                    Rule::expr => return Self::parse(primary),
-                    Rule::literal => Literal::parse(primary).map(ExprVariant::Lit),
-                    Rule::ident => Ok(ExprVariant::Ident(Ident::parse(primary)?)),
-                    Rule::if_then_else => parse_if_then_else(primary),
-                    Rule::fun_call => parse_fun_call(primary),
-                    Rule::tuple => Expr::parse_list(primary.into_inner()).map(ExprVariant::Tuple),
+                    Rule::expr_list => {
+                        let exprs = Self::parse_list(primary.into_inner())?;
+                        if exprs.len() == 1 {
+                            return Ok(exprs.into_iter().next().unwrap());
+                        } else {
+                            ExprVariant::Tuple(exprs)
+                        }
+                    }
+                    Rule::literal => Literal::parse(primary).map(ExprVariant::Lit)?,
+                    Rule::ident => ExprVariant::Ident(Ident::parse(primary)?),
+                    Rule::if_then_else => parse_if_then_else(primary)?,
+                    Rule::fun_call => parse_fun_call(primary)?,
                     rule => unreachable!("rule {rule:?} should not appear here"),
                 };
 
-                Ok(Self::new(variant?, span))
+                Ok(Self::new(variant, span))
             })
             .map_infix(|lhs, op, rhs| {
                 fn aux<'i>(lhs: Expr<'i>, op: Rule, span: Span<'i>, rhs: Expr<'i>) -> Expr<'i> {
@@ -183,9 +189,10 @@ impl<'i> Parse<'i> for Equation<'i> {
 
     fn parse(input: Pair<'i, Rule>) -> Result<Self> {
         match_inner!(input = [_ as pattern, Rule::EQUAL as eq, _ as expr] => {
+            let span = pattern.as_span();
             let lvalues = SpannedIdent::parse_list(pattern.into_inner())?;
             let expr = Expr::parse(expr)?;
-            Ok(Self::new(lvalues, expr, eq.as_span()))
+            Ok(Self::new(lvalues, expr, span))
         })
     }
 }

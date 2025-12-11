@@ -6,6 +6,7 @@ use crate::{
         VarType,
     },
     error::{Error, Result},
+    parser::Parse,
     tast::{ExprType, Function, TypedEquation, TypedExpr, TypedExprVariant, TypedFile, TypedNode},
     utils::EnvHashMap,
 };
@@ -171,22 +172,18 @@ impl<'i> Expr<'i> {
                     .map(|expr| expr.typed(env))
                     .collect::<Result<Vec<_>>>()?;
 
-                let arg_type = typed_args
-                    .iter()
-                    .map(TypedExpr::typ)
-                    .cloned()
-                    .collect::<ExprType>();
-
-                if arg_type != (&input_types[..]).into() {
-                    let err = make_args_error(span, &input_types, &typed_args)
-                        .hint("arguments to this function are incorrect", span);
-
-                    let err = match &name {
-                        Function::Node(ident) => err.hint("node defined here", ident.span()),
+                type_check_args(span, &input_types, &typed_args)
+                    .map_err(|err| err.hint("arguments to this function are incorrect", span))
+                    .map_err(|err| match &name {
+                        Function::Node(ident) => err.hint(
+                            format!(
+                                "node defined here with arguments {}",
+                                ExprType::from(&input_types[..])
+                            ),
+                            ident.span(),
+                        ),
                         _ => err,
-                    };
-                    return Err(err);
-                }
+                    })?;
 
                 Ok(TypedExpr::new(
                     TypedExprVariant::FunApp(name, typed_args),
@@ -374,7 +371,9 @@ impl<'i> Equation<'i> {
                 .collect::<Result<ExprType>>()?;
 
             // TODO better error message
-            typed_expr.check_type(&lvalues_types)?;
+            typed_expr.check_type(&lvalues_types).map_err(|err| {
+                err.hint("type mismatch for value assigned to this pattern", span)
+            })?;
 
             Ok(TypedEquation::new(lvalues, typed_expr, span))
         })
@@ -455,50 +454,89 @@ impl<'i> File<'i> {
     }
 }
 
-fn make_args_error(span: Span<'_>, expected: &[VarType], actual: &[TypedExpr<'_>]) -> Error {
-    fn wrong_argument_count(span: Span<'_>, expected: usize, actual: usize) -> Error {
-        Error::new(
-            format!("expected `{expected}` arguments, got `{actual}` instead"),
-            span,
-        )
+fn type_check_args(span: Span<'_>, expected: &[VarType], actual: &[TypedExpr<'_>]) -> Result<()> {
+    fn wrong_nested_tuple(message: impl Into<String>, typ: &ExprType, span: Span<'_>) -> Error {
+        Error::new(message, span).hint(format!("this expression has type `{typ}`"), span)
     }
-    fn too_many_arguments(span: Span<'_>, expected: usize) -> Error {
-        if expected == 0 {
-            Error::new("this function does not expect arguments", span)
-        } else {
-            Error::new(
-                format!("unexpected argument; only {} arguments expected", expected),
-                span,
-            )
+
+    if expected.len() == actual.len() {
+        for (expected_arg, arg) in std::iter::zip(expected, actual) {
+            arg.check_type(&expected_arg.into())?;
         }
-    }
-    match actual {
-        [actual] => match actual.variant() {
-            TypedExprVariant::Tuple(exprs) => make_args_error(span, expected, exprs),
-            _ => {
-                if actual.typ().is_tuple() || expected.len() == 1 {
-                    actual.check_type(&expected.into()).unwrap_err()
-                } else if let Some(first_expected) = expected.first() {
-                    if let Err(err) = actual.check_type(&first_expected.into()) {
-                        return err;
+        Ok(())
+    } else {
+        let mut expected_iter = expected.iter();
+        for arg in actual {
+            match arg.typ() {
+                ExprType::Base(_) => {
+                    if let Some(expected_typ) = expected_iter.next() {
+                        arg.check_type(&expected_typ.into())?;
+                    } else {
+                        return Err(Error::new("unexpected argument", arg.span()));
                     }
-                    wrong_argument_count(span, expected.len(), 1)
-                } else {
-                    too_many_arguments(actual.span(), 0)
                 }
-            }
-        },
-        _ => {
-            for (expected, actual) in std::iter::zip(expected, actual) {
-                if let Err(err) = actual.check_type(&expected.into()) {
-                    return err;
+                tuple_typ @ ExprType::Tuple(types) => {
+                    assert!(!types.is_empty());
+                    for (i, typ) in types.iter().enumerate() {
+                        if let Some(expected_arg) = expected_iter.next() {
+                            if *typ != expected_arg.into() {
+                                let err = wrong_nested_tuple(
+                                    format!(
+                                        "expected type `{expected_arg}` at position `{i}`, got `{typ}` instead"
+                                    ),
+                                    tuple_typ,
+                                    arg.span(),
+                                );
+                                let err = if typ.is_tuple() {
+                                    err.hint(
+                                        "nested tuples are not supported here and are not unpacked",
+                                        arg.span(),
+                                    )
+                                } else {
+                                    err
+                                };
+                                return Err(err);
+                            }
+                        } else if i == 0 {
+                            return Err(Error::new("unexpected argument", arg.span()));
+                        } else {
+                            return Err(wrong_nested_tuple(
+                                "nested tuple has too many values",
+                                tuple_typ,
+                                arg.span(),
+                            ));
+                        }
+                    }
                 }
-            }
-            if expected.len() > actual.len() {
-                wrong_argument_count(span, expected.len(), actual.len())
-            } else {
-                too_many_arguments(actual[expected.len()].span(), expected.len())
             }
         }
+        if expected_iter.next().is_some() {
+            Err(Error::new("too few arguments", span))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+#[test]
+fn test_type() {
+    if let Err(err) = File::parse_str(
+        "
+    --comment
+    /* mult /* line comment
+    continud comment */
+    node swap(x: int; y: int) returns (y_out, x_out: int);
+    let 
+    (x_out, y_out) = (x,0.5);
+    tel
+    node check (x: int; y: int) returns (OK: bool; t: real);
+            let
+            (OK, t) = check(swap(x,y));
+            tel",
+    )
+    .unwrap()
+    .typed()
+    {
+        println!("{err}");
     }
 }

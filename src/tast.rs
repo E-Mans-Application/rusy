@@ -83,8 +83,11 @@ impl Display for ExprType {
             Self::Base(var) => write!(f, "{var}"),
             Self::Tuple(types) => {
                 write!(f, "(")?;
-                for typ in &**types {
-                    write!(f, "{typ}, ")?;
+                if let Some((head, tail)) = types.split_first() {
+                    write!(f, "{head}")?;
+                    for typ in tail {
+                        write!(f, " * {typ}")?;
+                    }
                 }
                 write!(f, ")")?;
                 Ok(())
@@ -154,7 +157,22 @@ impl<'i> TypedExpr<'i> {
     }
 
     pub fn check_type(&self, expected: &ExprType) -> Result<()> {
-        self.typ.check_type(expected, self.span)
+        self.typ
+            .check_type(expected, self.span)
+            .map_err(|err| match (self.variant(), expected) {
+                (TypedExprVariant::Tuple(tuple), ExprType::Tuple(expected_types))
+                    if tuple.len() == expected_types.len() =>
+                {
+                    std::iter::zip(tuple, &**expected_types).fold(err, |err, (l, r)| {
+                        if l.typ() != r {
+                            err.hint(format!("this expression should have type `{r}"), l.span())
+                        } else {
+                            err
+                        }
+                    })
+                }
+                _ => err,
+            })
     }
 }
 

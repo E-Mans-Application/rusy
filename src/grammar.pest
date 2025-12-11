@@ -63,18 +63,16 @@ un_op   = _{ UMINUS | NOT | PRE }
 bin_op  = _{ ARROW | IMPL | PLUS | MINUS | MUL | DIV | GT | GE | LT | LE | EQUAL | NEQ | AND | OR | MOD | FBY }
 
 expr_list = { expr ~ (COMMA ~ expr)* }
-expr_list_many = { expr ~ COMMA ~ expr ~ (COMMA ~ expr)* }
 fun_call = { ident ~ LPAREN ~ expr_list? ~ RPAREN }
 if_then_else = { IF ~ expr ~ THEN ~ expr ~ ELSE ~ expr }
-tuple = { LPAREN ~ expr_list_many ~ RPAREN }
 
 expr_simple = _{
-    (LPAREN ~ expr ~ RPAREN)
+  | (LPAREN ~ expr_list ~ RPAREN)
   | literal  
   | fun_call
   | ident
   | if_then_else
-  | tuple
+
 }
 expr        = { (un_op* ~ expr_simple ~ (bin_op ~ un_op* ~ expr_simple)*) }
 
