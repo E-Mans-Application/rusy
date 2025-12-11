@@ -5,7 +5,7 @@ use pest::Span;
 
 use crate::{
     ast::{BinOp, Ident, Literal, NodeSignature, SpannedIdent, UnOp, Var, VarType},
-    error::{Error, Result},
+    error::{Error, Result}, pretty::DisplayList,
 };
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -82,13 +82,7 @@ impl Display for ExprType {
         match self {
             Self::Base(var) => write!(f, "{var}"),
             Self::Tuple(types) => {
-                write!(f, "(")?;
-                if let Some((head, tail)) = types.split_first() {
-                    write!(f, "{head}")?;
-                    for typ in tail {
-                        write!(f, " * {typ}")?;
-                    }
-                }
+                write!(f, "({})",  DisplayList { values: types, sep: "*" })?;             
                 write!(f, ")")?;
                 Ok(())
             }
@@ -104,6 +98,11 @@ pub enum Function<'i> {
         call: SpannedIdent<'i>,
         decl: Span<'i>,
     },
+}
+
+impl Function<'_> {
+    pub const INT_OF_REAL: &'static str = "int_of_real";
+    pub const REAL_OF_INT: &'static str = "real_of_int";
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -177,6 +176,13 @@ impl<'i> TypedExpr<'i> {
                 _ => err,
             })
     }
+
+    pub fn map<F, U>(self, f: F) -> U
+    where
+        F: FnOnce(TypedExprVariant<'i>, ExprType, Span<'i>) -> U,
+    {
+        f(self.variant, self.typ, self.span)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -208,8 +214,16 @@ impl<'i> TypedEquation<'i> {
     pub fn span(&self) -> Span<'i> {
         self.span
     }
+
+    pub fn map<F, U>(self, f: F) -> U
+    where
+        F: FnOnce(Vec<SpannedIdent<'i>>, TypedExpr<'i>, Span<'i>) -> U,
+    {
+        f(self.lvalues, self.expr, self.span)
+    }
 }
 
+#[derive(Clone, Debug, PartialEq)]
 pub struct TypedNode<'i> {
     signature: NodeSignature<'i>,
     local_vars: Vec<Var<'i>>,
@@ -263,6 +277,7 @@ impl<'i> TypedNode<'i> {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
 pub struct TypedFile<'i> {
     nodes: Vec<TypedNode<'i>>,
 }

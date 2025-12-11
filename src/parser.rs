@@ -151,7 +151,15 @@ impl<'i> Parse<'i> for Expr<'i> {
                         Rule::OR => BinOp::Or,
                         Rule::MOD => BinOp::Mod,
                         Rule::ARROW => BinOp::Arrow,
-                        Rule::IMPL => BinOp::Impl,
+                        Rule::IMPL => {
+                            let lhs_span = lhs.span();
+                            return aux(
+                                Expr::new(ExprVariant::un_op(UnOp::Not, lhs), lhs_span),
+                                Rule::OR,
+                                span,
+                                rhs,
+                            );
+                        }
                         Rule::FBY => {
                             let rhs_span = rhs.span();
                             return aux(

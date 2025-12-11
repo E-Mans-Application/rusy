@@ -192,6 +192,7 @@ dependencies = [
  "owo-colors",
  "pest",
  "pest_derive",
+ "proc-macro2",
  "quote",
  "thiserror",
 ]

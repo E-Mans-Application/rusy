@@ -1,4 +1,4 @@
-use std::{fmt::Display, sync::Arc};
+use std::{fmt::Display, ops::Add, sync::Arc};
 
 use derive_more::AsRef;
 use derive_where::derive_where;
@@ -45,7 +45,6 @@ pub enum BinOp {
     Or,
     Mod,
     Arrow,
-    Impl,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -58,8 +57,18 @@ pub enum UnOp {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Literal {
     LitBool(bool),
-    LitInt(u64),
+    LitInt(i64),
     LitFloat(f64),
+}
+
+impl PartialOrd for Literal {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        match (self, other) {
+            (Self::LitInt(lhs), Self::LitInt(rhs)) => Some(lhs.cmp(rhs)),
+            (Self::LitFloat(lhs), Self::LitFloat(rhs)) => lhs.partial_cmp(rhs),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -288,7 +297,7 @@ impl<'i> Node<'i> {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct File<'i> {
     nodes: Vec<Node<'i>>,
 }

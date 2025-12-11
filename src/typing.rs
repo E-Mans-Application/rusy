@@ -17,9 +17,6 @@ pub struct FileEnv<'i> {
 }
 
 impl<'i> FileEnv<'i> {
-    const INT_OF_REAL: &'static str = "int_of_real";
-    const REAL_OF_INT: &'static str = "real_of_int";
-
     pub fn new() -> Result<Self> {
         Ok(Self {
             nodes: EnvHashMap::new(),
@@ -53,12 +50,12 @@ impl<'i> FileEnv<'i> {
         name: SpannedIdent<'i>,
     ) -> Result<(Function<'i>, Vec<VarType>, Vec<VarType>)> {
         match &**name.ident() {
-            Self::INT_OF_REAL => Ok((
+            Function::INT_OF_REAL => Ok((
                 Function::CastFloatToInt,
                 vec![VarType::Float],
                 vec![VarType::Int],
             )),
-            Self::REAL_OF_INT => Ok((
+            Function::REAL_OF_INT => Ok((
                 Function::CastIntToFloat,
                 vec![VarType::Int],
                 vec![VarType::Float],
@@ -298,7 +295,7 @@ impl BinOp {
         span: Span<'i>,
     ) -> Result<TypedExpr<'i>> {
         let output_type = match self {
-            Self::And | Self::Or | Self::Impl => {
+            Self::And | Self::Or => {
                 lhs.check_type(&VarType::Bool.into())?;
                 rhs.check_type(&VarType::Bool.into())?;
                 VarType::Bool.into()
@@ -533,18 +530,17 @@ fn type_check_args(span: Span<'_>, expected: &[VarType], actual: &[TypedExpr<'_>
 
 #[test]
 fn test_type() {
-    if let Err(err) = File::parse_str(
+    let t = File::parse_str(
         "
-    node t(x: int) returns (y, z: int); let
-  y = z;
-  z =  if x > 0 then pre y else pre z;
+    node t(x, zy: int) returns (y: int); let
+  y = 0 -> pre(0 -> pre if x > 0 then y else y-1);
 tel",
     )
     .unwrap()
     .typed()
     .unwrap()
-    .validate()
-    {
-        println!("{err}");
-    }
+    .validate().unwrap().rewrite();
+
+    println!("{t}");
+ 
 }
