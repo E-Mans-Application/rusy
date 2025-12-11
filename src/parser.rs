@@ -106,7 +106,7 @@ impl<'i> Parse<'i> for Expr<'i> {
 
         fn parse_fun_call(input: Pair<'_, Rule>) -> Result<ExprVariant<'_>> {
             match_inner!(input = [Rule::ident as ident, Rule::expr_list as args] => {
-                let name = Ident::parse(ident)?;
+                let name = SpannedIdent::parse(ident)?;
                 let args = Expr::parse_list(args.into_inner())?;
 
                 Ok(ExprVariant::FunApp(name, args))
@@ -126,7 +126,7 @@ impl<'i> Parse<'i> for Expr<'i> {
                         }
                     }
                     Rule::literal => Literal::parse(primary).map(ExprVariant::Lit)?,
-                    Rule::ident => ExprVariant::Ident(Ident::parse(primary)?),
+                    Rule::ident => ExprVariant::Ident(SpannedIdent::parse(primary)?),
                     Rule::if_then_else => parse_if_then_else(primary)?,
                     Rule::fun_call => parse_fun_call(primary)?,
                     rule => unreachable!("rule {rule:?} should not appear here"),
@@ -344,12 +344,24 @@ mod tests {
     use pest::Span;
 
     use crate::{
-        ast::{BinOp, Equation, Expr, ExprVariant, File, Literal, Node, SpannedIdent, UnOp},
+        ast::{BinOp, Equation, Expr, ExprVariant, File, Ident, Literal, Node, SpannedIdent, UnOp},
         parser::Parse,
     };
 
+    fn make_span() -> Span<'static> {
+        Span::new("", 0, 0).unwrap()
+    }
+
+    fn spanned(name: impl Into<Ident>) -> SpannedIdent<'static> {
+        SpannedIdent::new(name.into(), make_span())
+    }
+
+    fn make_ident_expr(ident: impl Into<Ident>) -> ExprVariant<'static> {
+        ExprVariant::Ident(spanned(ident))
+    }
+
     fn make_expr(expr: ExprVariant<'_>) -> Expr<'_> {
-        Expr::new(expr, Span::new("", 0, 0).unwrap())
+        Expr::new(expr, make_span())
     }
 
     #[test]
@@ -361,7 +373,7 @@ mod tests {
                 BinOp::Plus,
                 Box::new(make_expr(ExprVariant::UnOp(
                     UnOp::Pre,
-                    Box::new(make_expr(ExprVariant::Ident("x".into())))
+                    Box::new(make_expr(make_ident_expr("x")))
                 ))),
                 Box::new(make_expr(ExprVariant::Lit(Literal::LitInt(1))))
             ))
@@ -374,13 +386,13 @@ mod tests {
         assert_eq!(
             eq,
             Equation::new(
-                vec![SpannedIdent::new("x".into(), Span::new("", 0, 0).unwrap())],
+                vec![SpannedIdent::new("x".into(), make_span())],
                 make_expr(ExprVariant::BinOp(
                     BinOp::Plus,
-                    Box::new(make_expr(ExprVariant::Ident("y".into()))),
-                    Box::new(make_expr(ExprVariant::Ident("z".into())))
+                    Box::new(make_expr(make_ident_expr("y"))),
+                    Box::new(make_expr(make_ident_expr("z")))
                 )),
-                Span::new("", 0, 0).unwrap()
+                make_span()
             )
         );
     }

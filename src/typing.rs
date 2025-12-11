@@ -2,8 +2,8 @@ use pest::Span;
 
 use crate::{
     ast::{
-        BinOp, Equation, Expr, ExprVariant, File, Ident, Literal, Node, NodeSignature, UnOp, Var,
-        VarType,
+        BinOp, Equation, Expr, ExprVariant, File, Ident, Literal, Node, NodeSignature,
+        SpannedIdent, UnOp, Var, VarType,
     },
     error::{Error, Result},
     parser::Parse,
@@ -20,11 +20,16 @@ impl<'i> FileEnv<'i> {
     const INT_OF_REAL: &'static str = "int_of_real";
     const REAL_OF_INT: &'static str = "real_of_int";
 
-    pub fn new(file: &File<'i>) -> Result<Self> {
-        let mut nodes = EnvHashMap::<Ident, NodeSignature<'i>>::new();
-        for node in file.nodes() {
-            let sig = node.signature();
-            nodes.insert(node.name().clone(), sig.clone(), |previous| {
+    pub fn new() -> Result<Self> {
+        Ok(Self {
+            nodes: EnvHashMap::new(),
+        })
+    }
+
+    pub fn add_node(mut self, node: &TypedNode<'i>) -> Result<Self> {
+        let sig = node.signature();
+        self.nodes
+            .insert(node.name().clone(), sig.clone(), |previous| {
                 Error::new(
                     format!("redeclaration of node `{}`", node.name()),
                     sig.span(),
@@ -34,22 +39,20 @@ impl<'i> FileEnv<'i> {
                     previous.span(),
                 )
             })?;
-        }
-
-        Ok(Self { nodes })
+        Ok(self)
     }
 
-    pub fn find_node(&self, name: &Ident, span: Span<'_>) -> Result<&NodeSignature<'i>> {
+    pub fn find_node(&self, name: &SpannedIdent<'i>) -> Result<&NodeSignature<'i>> {
+        let ident = name.ident();
         self.nodes
-            .get(name)
-            .ok_or_else(|| Error::new(format!("node {name} not declared"), span))
+            .get(ident)
+            .ok_or_else(|| Error::new(format!("unbound node `{ident}`"), name.span()))
     }
     pub fn find_app(
         &self,
-        name: &Ident,
-        span: Span<'_>,
+        name: SpannedIdent<'i>,
     ) -> Result<(Function<'i>, Vec<VarType>, Vec<VarType>)> {
-        match &**name {
+        match &**name.ident() {
             Self::INT_OF_REAL => Ok((
                 Function::CastFloatToInt,
                 vec![VarType::Float],
@@ -61,9 +64,12 @@ impl<'i> FileEnv<'i> {
                 vec![VarType::Float],
             )),
             _ => {
-                let node = self.find_node(name, span)?;
+                let node = self.find_node(&name)?;
                 Ok((
-                    Function::Node(node.spanned_name().clone()),
+                    Function::Node {
+                        call: name,
+                        decl: node.span(),
+                    },
                     node.input_types(),
                     node.output_types(),
                 ))
@@ -119,18 +125,18 @@ impl<'env, 'i> NodeEnv<'env, 'i> {
             })
     }
 
-    pub fn find_var(&self, name: &Ident, span: Span<'_>) -> Result<&(Var<'i>, VarMutability)> {
+    pub fn find_var(&self, name: &SpannedIdent<'i>) -> Result<&(Var<'i>, VarMutability)> {
+        let ident = name.ident();
         self.vars
-            .get(name)
-            .ok_or_else(|| Error::new(format!("unbound variable `{name}`"), span))
+            .get(ident)
+            .ok_or_else(|| Error::new(format!("unbound variable `{ident}`"), name.span()))
     }
 
     pub fn find_app(
         &self,
-        name: &Ident,
-        span: Span<'_>,
+        name: SpannedIdent<'i>,
     ) -> Result<(Function<'i>, Vec<VarType>, Vec<VarType>)> {
-        self.nodes.find_app(name, span)
+        self.nodes.find_app(name)
     }
 
     pub fn as_var_map(&self) -> &EnvHashMap<Ident, (Var<'i>, VarMutability)> {
@@ -149,15 +155,17 @@ impl Literal {
 }
 
 impl<'i> Expr<'i> {
-    pub fn typed(self, env: &NodeEnv<'_, 'i>) -> Result<TypedExpr<'i>> {
-        self.map(|variant, span| match variant {
+    pub fn typed(&self, env: &NodeEnv<'_, 'i>) -> Result<TypedExpr<'i>> {
+        let variant = self.variant();
+        let span = self.span();
+        match variant {
             ExprVariant::Lit(lit) => Ok(TypedExpr::new(
-                TypedExprVariant::Lit(lit),
+                TypedExprVariant::Lit(*lit),
                 lit.as_type().into(),
                 span,
             )),
             ExprVariant::Ident(ident) => {
-                let (var, _) = env.find_var(&ident, span)?;
+                let (var, _) = env.find_var(&ident)?;
                 Ok(TypedExpr::new(
                     TypedExprVariant::Ident(var.spanned_name().clone()),
                     var.typ().into(),
@@ -165,7 +173,7 @@ impl<'i> Expr<'i> {
                 ))
             }
             ExprVariant::FunApp(name, args) => {
-                let (name, input_types, output_types) = env.find_app(&name, span)?;
+                let (name, input_types, output_types) = env.find_app(name.clone())?;
 
                 let typed_args = args
                     .into_iter()
@@ -175,12 +183,12 @@ impl<'i> Expr<'i> {
                 type_check_args(span, &input_types, &typed_args)
                     .map_err(|err| err.hint("arguments to this function are incorrect", span))
                     .map_err(|err| match &name {
-                        Function::Node(ident) => err.hint(
+                        Function::Node { decl, .. } => err.hint(
                             format!(
                                 "node defined here with arguments {}",
                                 ExprType::from(&input_types[..])
                             ),
-                            ident.span(),
+                            *decl,
                         ),
                         _ => err,
                     })?;
@@ -240,7 +248,7 @@ impl<'i> Expr<'i> {
                     span,
                 ))
             }
-        })
+        }
     }
 }
 
@@ -356,7 +364,7 @@ impl<'i> Equation<'i> {
             let lvalues_types = lvalues
                 .iter()
                 .map(|lvalue| {
-                    let (var, mutability) = env.find_var(lvalue.ident(), lvalue.span())?;
+                    let (var, mutability) = env.find_var(&lvalue)?;
 
                     if *mutability == VarMutability::Writeable {
                         Ok(var.typ())
@@ -443,12 +451,17 @@ impl<'i> Node<'i> {
 
 impl<'i> File<'i> {
     pub fn typed(self) -> Result<TypedFile<'i>> {
-        let env = FileEnv::new(&self)?;
+        let env = FileEnv::new()?;
         self.map(|nodes| {
-            let typed_nodes = nodes
-                .into_iter()
-                .map(|node| node.typed(&env))
-                .collect::<Result<_>>()?;
+            let (_, typed_nodes) =
+                nodes
+                    .into_iter()
+                    .try_fold((env, vec![]), |(env, mut typed_nodes), node| {
+                        let typed_node = node.typed(&env)?;
+                        let env = env.add_node(&typed_node)?;
+                        typed_nodes.push(typed_node);
+                        Ok::<_, Error>((env, typed_nodes))
+                    })?;
             Ok(TypedFile::new(typed_nodes))
         })
     }
@@ -482,7 +495,7 @@ fn type_check_args(span: Span<'_>, expected: &[VarType], actual: &[TypedExpr<'_>
                             if *typ != expected_arg.into() {
                                 let err = wrong_nested_tuple(
                                     format!(
-                                        "expected type `{expected_arg}` at position `{i}`, got `{typ}` instead"
+                                        "expected type `{expected_arg}` at position `{i}`; got `{typ}` instead"
                                     ),
                                     tuple_typ,
                                     arg.span(),
@@ -525,13 +538,13 @@ fn test_type() {
     --comment
     /* mult /* line comment
     continud comment */
-    node swap(x: int; y: int) returns (y_out, x_out: int);
+    node swap(x: int; y: int; z: int) returns (y_out, x_out: int);
     let 
-    (x_out, y_out) = (x,0.5);
+    (x_out, y_out) = (x,5);
     tel
     node check (x: int; y: int) returns (OK: bool; t: real);
             let
-            (OK, t) = check(swap(x,y));
+            (OK, t) = check(swap((x,(y, 0))));
             tel",
     )
     .unwrap()

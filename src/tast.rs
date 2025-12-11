@@ -4,7 +4,7 @@ use derive_where::derive_where;
 use pest::Span;
 
 use crate::{
-    ast::{BinOp, Literal, NodeSignature, SpannedIdent, UnOp, Var, VarType},
+    ast::{BinOp, Ident, Literal, NodeSignature, SpannedIdent, UnOp, Var, VarType},
     error::{Error, Result},
 };
 
@@ -100,7 +100,10 @@ impl Display for ExprType {
 pub enum Function<'i> {
     CastIntToFloat,
     CastFloatToInt,
-    Node(SpannedIdent<'i>),
+    Node {
+        call: SpannedIdent<'i>,
+        decl: Span<'i>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -225,6 +228,32 @@ impl<'i> TypedNode<'i> {
             equations,
         }
     }
+
+    pub fn signature(&self) -> &NodeSignature<'i> {
+        &self.signature
+    }
+
+    pub fn name(&self) -> &Ident {
+        self.signature.name()
+    }
+
+    pub fn span(&self) -> Span<'i> {
+        self.signature.span()
+    }
+
+    pub fn input_args(&self) -> &[Var<'i>] {
+        self.signature.input_args()
+    }
+    pub fn output_args(&self) -> &[Var<'i>] {
+        self.signature.output_args()
+    }
+    pub fn local_vars(&self) -> &[Var<'i>] {
+        &self.local_vars
+    }
+
+    pub fn equations(&self) -> &[TypedEquation<'i>] {
+        &self.equations
+    }
 }
 
 pub struct TypedFile<'i> {
@@ -234,5 +263,9 @@ pub struct TypedFile<'i> {
 impl<'i> TypedFile<'i> {
     pub fn new(nodes: Vec<TypedNode<'i>>) -> Self {
         Self { nodes }
+    }
+
+    pub fn nodes(&self) -> &[TypedNode<'i>] {
+        &self.nodes
     }
 }

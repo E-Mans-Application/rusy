@@ -65,8 +65,8 @@ pub enum Literal {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ExprVariant<'i> {
     Lit(Literal),
-    Ident(Ident),
-    FunApp(Ident, Vec<Expr<'i>>),
+    Ident(SpannedIdent<'i>),
+    FunApp(SpannedIdent<'i>, Vec<Expr<'i>>),
     IfThenElse(Box<Expr<'i>>, Box<Expr<'i>>, Box<Expr<'i>>),
     UnOp(UnOp, Box<Expr<'i>>),
     BinOp(BinOp, Box<Expr<'i>>, Box<Expr<'i>>),
@@ -99,13 +99,6 @@ impl<'i> Expr<'i> {
             variant: expr,
             span,
         }
-    }
-
-    pub fn map<F, U>(self, f: F) -> U
-    where
-        F: FnOnce(ExprVariant<'i>, Span<'i>) -> U,
-    {
-        f(self.variant, self.span)
     }
 
     pub fn variant(&self) -> &ExprVariant<'i> {
@@ -178,6 +171,18 @@ impl<'i> Equation<'i> {
             expr,
             span,
         }
+    }
+
+    pub fn lvalues(&self) -> &[SpannedIdent<'i>] {
+        &self.lvalues
+    }
+
+    pub fn expr(&self) -> &Expr<'i> {
+        &self.expr
+    }
+
+    pub fn span(&self) -> Span<'i> {
+        self.span
     }
 
     pub fn map<F, U>(self, f: F) -> U
