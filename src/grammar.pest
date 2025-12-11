@@ -83,11 +83,11 @@ pattern = { ident | (LPAREN ~ (ident ~ COMMA)+ ~ ident ~ RPAREN) }
 
 input_args = { param_list? }
 output_args = { param_list }
-local_vars = { VAR ~ param_list ~ SEMICOL }
+local_vars = { (VAR ~ param_list ~ SEMICOL)? }
 node_body = { eq* }
 
 node = {
-  NODE ~ ident ~ LPAREN ~ input_args ~ RPAREN ~ RETURNS ~ LPAREN ~ output_args ~ RPAREN ~ SEMICOL ~ local_vars? ~ LET ~ node_body ~ TEL ~ SEMICOL?
+  NODE ~ ident ~ LPAREN ~ input_args ~ RPAREN ~ RETURNS ~ LPAREN ~ output_args ~ RPAREN ~ SEMICOL ~ local_vars ~ LET ~ node_body ~ TEL ~ SEMICOL?
 }
 
 file = { SOI ~ node* ~ EOI }

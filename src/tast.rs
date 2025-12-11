@@ -1,13 +1,14 @@
 use std::{fmt::Display, sync::Arc};
 
+use derive_where::derive_where;
 use pest::Span;
 
 use crate::{
-    ast::{BinOp, Literal, SpannedIdent, UnOp, VarType},
+    ast::{BinOp, Literal, NodeSignature, SpannedIdent, UnOp, Var, VarType},
     error::{Error, Result},
 };
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub enum ExprType {
     Base(VarType),
     Tuple(Arc<[ExprType]>),
@@ -18,10 +19,8 @@ impl ExprType {
         if self == expected {
             Ok(())
         } else if self.is_numeric() && expected.is_numeric() {
-            Err(Error::wrong_type(expected, self, span).hint(Error::new(
-                "consider using `real_of_int` or `int_of_real`",
-                span,
-            )))
+            Err(Error::wrong_type(expected, self, span)
+                .hint("consider using `real_of_int` or `int_of_real`", span))
         } else {
             Err(Error::wrong_type(expected, self, span))
         }
@@ -30,6 +29,10 @@ impl ExprType {
     pub fn is_numeric(&self) -> bool {
         matches!(self, Self::Base(VarType::Float | VarType::Int))
     }
+
+    pub fn is_tuple(&self) -> bool {
+        matches!(self, Self::Tuple(_))
+    }
 }
 
 impl From<VarType> for ExprType {
@@ -37,9 +40,19 @@ impl From<VarType> for ExprType {
         Self::Base(value)
     }
 }
+impl From<&VarType> for ExprType {
+    fn from(value: &VarType) -> Self {
+        Self::from(*value)
+    }
+}
 impl From<&[VarType]> for ExprType {
     fn from(value: &[VarType]) -> Self {
         value.iter().collect()
+    }
+}
+impl From<Vec<VarType>> for ExprType {
+    fn from(value: Vec<VarType>) -> Self {
+        (&value[..]).into()
     }
 }
 impl FromIterator<Self> for ExprType {
@@ -53,8 +66,8 @@ impl FromIterator<Self> for ExprType {
     }
 }
 
-impl<'a> FromIterator<&'a VarType> for ExprType {
-    fn from_iter<T: IntoIterator<Item = &'a VarType>>(iter: T) -> Self {
+impl<'i> FromIterator<&'i VarType> for ExprType {
+    fn from_iter<T: IntoIterator<Item = &'i VarType>>(iter: T) -> Self {
         Self::from_iter(iter.into_iter().copied())
     }
 }
@@ -80,180 +93,128 @@ impl Display for ExprType {
     }
 }
 
-impl UnOp {
-    pub fn output_type(self, input_type: &ExprType, span: Span<'_>) -> Result<ExprType> {
-        match self {
-            Self::Pre => Ok(input_type.clone()),
-            Self::Minus => {
-                if input_type.is_numeric() {
-                    Ok(input_type.clone())
-                } else {
-                    Err(Error::new(
-                        format!("operator `-` cannot be applied to operand of type {input_type}"),
-                        span,
-                    ))
-                }
-            }
-            Self::Not => {
-                if *input_type == ExprType::Base(VarType::Bool) {
-                    Ok(ExprType::Base(VarType::Bool))
-                } else {
-                    Err(Error::new(
-                        format!("operand of type {input_type} cannot be negated"),
-                        span,
-                    ))
-                }
-            }
-        }
-    }
-
-    pub fn apply<'a>(self, expr: TypedExpr<'a>, span: Span<'a>) -> Result<TypedExpr<'a>> {
-        let typ = self.output_type(expr.typ(), span)?;
-
-        Ok(TypedExpr::new(
-            TypedExprVariant::un_op(self, expr),
-            typ,
-            span,
-        ))
-    }
-}
-impl BinOp {
-    pub fn apply<'a>(
-        self,
-        lhs: TypedExpr<'a>,
-        rhs: TypedExpr<'a>,
-        span: Span<'a>,
-    ) -> Result<TypedExpr<'a>> {
-        let output_type = match self {
-            Self::And | Self::Or | Self::Impl => {
-                lhs.check_type(&VarType::Bool.into())?;
-                rhs.check_type(&VarType::Bool.into())?;
-                VarType::Bool.into()
-            }
-            Self::Plus | Self::Minus | Self::Mul | Self::Div => {
-                fn casted(expr: TypedExpr) -> TypedExpr {
-                    assert_eq!(expr.typ(), &ExprType::Base(VarType::Int));
-                    let span = expr.span();
-                    TypedExpr::new(
-                        TypedExprVariant::FunApp(Function::CastIntToFloat, vec![expr]),
-                        ExprType::Base(VarType::Float),
-                        span,
-                    )
-                }
-
-                match (lhs.typ(), rhs.typ()) {
-                    (ExprType::Base(VarType::Int), ExprType::Base(VarType::Int)) => {
-                        VarType::Int.into()
-                    }
-                    (ExprType::Base(VarType::Float), ExprType::Base(VarType::Float)) => {
-                        VarType::Float.into()
-                    }
-                    (ExprType::Base(VarType::Float), ExprType::Base(VarType::Int)) => {
-                        return self.apply(lhs, casted(rhs), span);
-                    }
-                    (ExprType::Base(VarType::Int), ExprType::Base(VarType::Float)) => {
-                        return self.apply(casted(lhs), rhs, span);
-                    }
-                    (l, r) => {
-                        return Err(Error::new(
-                            format!(
-                                "arithmetic operation cannot be applied to operands of type {l} and {r}"
-                            ),
-                            span,
-                        ));
-                    }
-                }
-            }
-            Self::Mod => {
-                lhs.check_type(&VarType::Int.into())?;
-                rhs.check_type(&VarType::Int.into())?;
-                VarType::Int.into()
-            }
-            Self::Eq | Self::Neq => {
-                rhs.check_type(lhs.typ())?;
-                VarType::Bool.into()
-            }
-            Self::Gt | Self::Ge | Self::Lt | Self::Le => {
-                if lhs.typ().is_numeric() && rhs.typ().is_numeric() {
-                    rhs.check_type(lhs.typ())?;
-                    VarType::Bool.into()
-                } else {
-                    return Err(Error::new(
-                        format!(
-                            "cannot compare operands of types {} and {}",
-                            lhs.typ(),
-                            rhs.typ()
-                        ),
-                        span,
-                    ));
-                }
-            }
-            Self::Arrow => {
-                rhs.check_type(lhs.typ())?;
-                lhs.typ().clone()
-            }
-        };
-
-        Ok(TypedExpr::new(
-            TypedExprVariant::bin_op(self, lhs, rhs),
-            output_type,
-            span,
-        ))
-    }
-}
-
-pub enum Function<'a> {
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+pub enum Function<'i> {
     CastIntToFloat,
     CastFloatToInt,
-    Node(SpannedIdent<'a>),
+    Node(SpannedIdent<'i>),
 }
 
-pub enum TypedExprVariant<'a> {
+#[derive(Clone, Debug, PartialEq)]
+pub enum TypedExprVariant<'i> {
     Lit(Literal),
-    Ident(SpannedIdent<'a>),
-    FunApp(Function<'a>, Vec<TypedExpr<'a>>),
-    IfThenElse(Box<TypedExpr<'a>>, Box<TypedExpr<'a>>, Box<TypedExpr<'a>>),
-    UnOp(UnOp, Box<TypedExpr<'a>>),
-    BinOp(BinOp, Box<TypedExpr<'a>>, Box<TypedExpr<'a>>),
-    Tuple(Vec<TypedExpr<'a>>),
+    Ident(SpannedIdent<'i>),
+    FunApp(Function<'i>, Vec<TypedExpr<'i>>),
+    IfThenElse(Box<TypedExpr<'i>>, Box<TypedExpr<'i>>, Box<TypedExpr<'i>>),
+    UnOp(UnOp, Box<TypedExpr<'i>>),
+    BinOp(BinOp, Box<TypedExpr<'i>>, Box<TypedExpr<'i>>),
+    Tuple(Vec<TypedExpr<'i>>),
 }
 
-impl<'a> TypedExprVariant<'a> {
-    pub fn un_op(op: UnOp, expr: TypedExpr<'a>) -> Self {
+impl<'i> TypedExprVariant<'i> {
+    pub fn un_op(op: UnOp, expr: TypedExpr<'i>) -> Self {
         Self::UnOp(op, Box::new(expr))
     }
-    pub fn bin_op(op: BinOp, lhs: TypedExpr<'a>, rhs: TypedExpr<'a>) -> Self {
+    pub fn bin_op(op: BinOp, lhs: TypedExpr<'i>, rhs: TypedExpr<'i>) -> Self {
         Self::BinOp(op, Box::new(lhs), Box::new(rhs))
     }
     pub fn if_then_else(
-        cond: TypedExpr<'a>,
-        if_true: TypedExpr<'a>,
-        if_false: TypedExpr<'a>,
+        cond: TypedExpr<'i>,
+        if_true: TypedExpr<'i>,
+        if_false: TypedExpr<'i>,
     ) -> Self {
         Self::IfThenElse(Box::new(cond), Box::new(if_true), Box::new(if_false))
     }
 }
 
-pub struct TypedExpr<'a> {
-    variant: TypedExprVariant<'a>,
+#[derive(Clone, Debug)]
+#[derive_where(PartialEq)]
+pub struct TypedExpr<'i> {
+    variant: TypedExprVariant<'i>,
     typ: ExprType,
-    span: Span<'a>,
+    #[derive_where(skip)]
+    span: Span<'i>,
 }
 
-impl<'a> TypedExpr<'a> {
-    pub fn new(variant: TypedExprVariant<'a>, typ: ExprType, span: Span<'a>) -> Self {
+impl<'i> TypedExpr<'i> {
+    pub fn new(variant: TypedExprVariant<'i>, typ: ExprType, span: Span<'i>) -> Self {
         Self { variant, typ, span }
+    }
+
+    pub fn variant(&self) -> &TypedExprVariant<'i> {
+        &self.variant
     }
 
     pub fn typ(&self) -> &ExprType {
         &self.typ
     }
 
-    pub fn span(&self) -> Span<'a> {
+    pub fn span(&self) -> Span<'i> {
         self.span
     }
 
     pub fn check_type(&self, expected: &ExprType) -> Result<()> {
         self.typ.check_type(expected, self.span)
+    }
+}
+
+#[derive(Clone, Debug)]
+#[derive_where(PartialEq)]
+pub struct TypedEquation<'i> {
+    lvalues: Vec<SpannedIdent<'i>>,
+    expr: TypedExpr<'i>,
+    #[derive_where(skip)]
+    span: Span<'i>,
+}
+
+impl<'i> TypedEquation<'i> {
+    pub fn new(lvalues: Vec<SpannedIdent<'i>>, expr: TypedExpr<'i>, span: Span<'i>) -> Self {
+        Self {
+            lvalues,
+            expr,
+            span,
+        }
+    }
+
+    pub fn lvalues(&self) -> &[SpannedIdent<'i>] {
+        &self.lvalues
+    }
+
+    pub fn expr(&self) -> &TypedExpr<'i> {
+        &self.expr
+    }
+
+    pub fn span(&self) -> Span<'i> {
+        self.span
+    }
+}
+
+pub struct TypedNode<'i> {
+    signature: NodeSignature<'i>,
+    local_vars: Vec<Var<'i>>,
+    equations: Vec<TypedEquation<'i>>,
+}
+
+impl<'i> TypedNode<'i> {
+    pub fn new(
+        signature: NodeSignature<'i>,
+        local_vars: Vec<Var<'i>>,
+        equations: Vec<TypedEquation<'i>>,
+    ) -> Self {
+        Self {
+            signature,
+            local_vars,
+            equations,
+        }
+    }
+}
+
+pub struct TypedFile<'i> {
+    nodes: Vec<TypedNode<'i>>,
+}
+
+impl<'i> TypedFile<'i> {
+    pub fn new(nodes: Vec<TypedNode<'i>>) -> Self {
+        Self { nodes }
     }
 }

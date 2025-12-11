@@ -4,25 +4,23 @@ use derive_more::AsRef;
 use derive_where::derive_where;
 use pest::Span;
 
-use crate::tast::ExprType;
-
 pub type Ident = Arc<str>;
 
 #[derive(Clone, Debug, AsRef)]
 #[derive_where(PartialEq, Eq, Hash)]
-pub struct SpannedIdent<'a> {
+pub struct SpannedIdent<'i> {
     #[as_ref]
     ident: Ident,
     #[derive_where(skip)]
-    span: Span<'a>,
+    span: Span<'i>,
 }
 
-impl<'a> SpannedIdent<'a> {
-    pub fn new(ident: Ident, span: Span<'a>) -> Self {
+impl<'i> SpannedIdent<'i> {
+    pub fn new(ident: Ident, span: Span<'i>) -> Self {
         Self { ident, span }
     }
 
-    pub fn span(&self) -> Span<'a> {
+    pub fn span(&self) -> Span<'i> {
         self.span
     }
 
@@ -65,53 +63,56 @@ pub enum Literal {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum ExprVariant<'a> {
+pub enum ExprVariant<'i> {
     Lit(Literal),
     Ident(Ident),
-    FunApp(Ident, Vec<Expr<'a>>),
-    IfThenElse(Box<Expr<'a>>, Box<Expr<'a>>, Box<Expr<'a>>),
-    UnOp(UnOp, Box<Expr<'a>>),
-    BinOp(BinOp, Box<Expr<'a>>, Box<Expr<'a>>),
-    Tuple(Vec<Expr<'a>>),
+    FunApp(Ident, Vec<Expr<'i>>),
+    IfThenElse(Box<Expr<'i>>, Box<Expr<'i>>, Box<Expr<'i>>),
+    UnOp(UnOp, Box<Expr<'i>>),
+    BinOp(BinOp, Box<Expr<'i>>, Box<Expr<'i>>),
+    Tuple(Vec<Expr<'i>>),
 }
 
-impl<'a> ExprVariant<'a> {
-    pub fn un_op(op: UnOp, expr: Expr<'a>) -> Self {
+impl<'i> ExprVariant<'i> {
+    pub fn un_op(op: UnOp, expr: Expr<'i>) -> Self {
         Self::UnOp(op, Box::new(expr))
     }
-    pub fn bin_op(op: BinOp, lhs: Expr<'a>, rhs: Expr<'a>) -> Self {
+    pub fn bin_op(op: BinOp, lhs: Expr<'i>, rhs: Expr<'i>) -> Self {
         Self::BinOp(op, Box::new(lhs), Box::new(rhs))
     }
-    pub fn if_then_else(cond: Expr<'a>, if_true: Expr<'a>, if_false: Expr<'a>) -> Self {
+    pub fn if_then_else(cond: Expr<'i>, if_true: Expr<'i>, if_false: Expr<'i>) -> Self {
         Self::IfThenElse(Box::new(cond), Box::new(if_true), Box::new(if_false))
     }
 }
 
 #[derive(Clone, Debug)]
 #[derive_where(PartialEq)]
-pub struct Expr<'a> {
-    variant: ExprVariant<'a>,
+pub struct Expr<'i> {
+    variant: ExprVariant<'i>,
     #[derive_where(skip)]
-    span: Span<'a>,
+    span: Span<'i>,
 }
 
-impl<'a> Expr<'a> {
-    pub fn new(expr: ExprVariant<'a>, span: Span<'a>) -> Self {
+impl<'i> Expr<'i> {
+    pub fn new(expr: ExprVariant<'i>, span: Span<'i>) -> Self {
         Self {
             variant: expr,
             span,
         }
     }
 
-    pub fn into_raw_parts(self) -> (ExprVariant<'a>, Span<'a>) {
-        (self.variant, self.span)
+    pub fn map<F, U>(self, f: F) -> U
+    where
+        F: FnOnce(ExprVariant<'i>, Span<'i>) -> U,
+    {
+        f(self.variant, self.span)
     }
 
-    pub fn variant(&self) -> &ExprVariant<'a> {
+    pub fn variant(&self) -> &ExprVariant<'i> {
         &self.variant
     }
 
-    pub fn span(&self) -> Span<'a> {
+    pub fn span(&self) -> Span<'i> {
         self.span
     }
 }
@@ -134,18 +135,26 @@ impl Display for VarType {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Var<'a> {
-    name: SpannedIdent<'a>,
+pub struct Var<'i> {
+    name: SpannedIdent<'i>,
     typ: VarType,
 }
 
-impl<'a> Var<'a> {
-    pub fn new(name: SpannedIdent<'a>, typ: VarType) -> Self {
+impl<'i> Var<'i> {
+    pub fn new(name: SpannedIdent<'i>, typ: VarType) -> Self {
         Self { name, typ }
     }
 
-    pub fn name(&self) -> &SpannedIdent<'a> {
+    pub fn spanned_name(&self) -> &SpannedIdent<'i> {
         &self.name
+    }
+
+    pub fn name(&self) -> &Ident {
+        self.name.ident()
+    }
+
+    pub fn span(&self) -> Span<'i> {
+        self.name.span()
     }
 
     pub fn typ(&self) -> VarType {
@@ -155,32 +164,39 @@ impl<'a> Var<'a> {
 
 #[derive(Clone, Debug)]
 #[derive_where(PartialEq)]
-pub struct Equation<'a> {
-    lvalues: Vec<Ident>,
-    expr: Expr<'a>,
+pub struct Equation<'i> {
+    lvalues: Vec<SpannedIdent<'i>>,
+    expr: Expr<'i>,
     #[derive_where(skip)]
-    span: Span<'a>,
+    span: Span<'i>,
 }
 
-impl<'a> Equation<'a> {
-    pub fn new(lvalues: Vec<Ident>, expr: Expr<'a>, span: Span<'a>) -> Self {
+impl<'i> Equation<'i> {
+    pub fn new(lvalues: Vec<SpannedIdent<'i>>, expr: Expr<'i>, span: Span<'i>) -> Self {
         Self {
             lvalues,
             expr,
             span,
         }
     }
+
+    pub fn map<F, U>(self, f: F) -> U
+    where
+        F: FnOnce(Vec<SpannedIdent<'i>>, Expr<'i>, Span<'i>) -> U,
+    {
+        f(self.lvalues, self.expr, self.span)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct NodeSignature<'a> {
-    name: SpannedIdent<'a>,
-    params: Vec<Var<'a>>,
-    returns: Vec<Var<'a>>,
+pub struct NodeSignature<'i> {
+    name: SpannedIdent<'i>,
+    params: Arc<[Var<'i>]>,
+    returns: Arc<[Var<'i>]>,
 }
 
-impl<'a> NodeSignature<'a> {
-    pub fn new(name: SpannedIdent<'a>, params: Vec<Var<'a>>, returns: Vec<Var<'a>>) -> Self {
+impl<'i> NodeSignature<'i> {
+    pub fn new(name: SpannedIdent<'i>, params: Arc<[Var<'i>]>, returns: Arc<[Var<'i>]>) -> Self {
         Self {
             name,
             params,
@@ -188,11 +204,19 @@ impl<'a> NodeSignature<'a> {
         }
     }
 
-    pub fn name(&self) -> &SpannedIdent<'a> {
+    pub fn spanned_name(&self) -> &SpannedIdent<'i> {
         &self.name
     }
 
-    pub fn input_args(&self) -> &[Var<'a>] {
+    pub fn name(&self) -> &Ident {
+        self.name.ident()
+    }
+
+    pub fn span(&self) -> Span<'i> {
+        self.name.span()
+    }
+
+    pub fn input_args(&self) -> &[Var<'i>] {
         &self.params
     }
 
@@ -200,27 +224,27 @@ impl<'a> NodeSignature<'a> {
         self.params.iter().map(|var| var.typ()).collect()
     }
 
-    pub fn output_args(&self) -> &[Var<'a>] {
+    pub fn output_args(&self) -> &[Var<'i>] {
         &self.returns
     }
 
-    pub fn output_type(&self) -> ExprType {
+    pub fn output_types(&self) -> Vec<VarType> {
         self.returns.iter().map(|var| var.typ()).collect()
     }
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Node<'a> {
-    signature: NodeSignature<'a>,
-    local_vars: Vec<Var<'a>>,
-    equations: Vec<Equation<'a>>,
+pub struct Node<'i> {
+    signature: NodeSignature<'i>,
+    local_vars: Vec<Var<'i>>,
+    equations: Vec<Equation<'i>>,
 }
 
-impl<'a> Node<'a> {
+impl<'i> Node<'i> {
     pub fn new(
-        signature: NodeSignature<'a>,
-        local_vars: Vec<Var<'a>>,
-        equations: Vec<Equation<'a>>,
+        signature: NodeSignature<'i>,
+        local_vars: Vec<Var<'i>>,
+        equations: Vec<Equation<'i>>,
     ) -> Self {
         Self {
             signature,
@@ -228,15 +252,55 @@ impl<'a> Node<'a> {
             equations,
         }
     }
+
+    pub fn name(&self) -> &Ident {
+        self.signature.name()
+    }
+
+    pub fn signature(&self) -> &NodeSignature<'i> {
+        &self.signature
+    }
+
+    pub fn input_args(&self) -> &[Var<'i>] {
+        self.signature.input_args()
+    }
+    pub fn output_args(&self) -> &[Var<'i>] {
+        self.signature.output_args()
+    }
+    pub fn local_vars(&self) -> &[Var<'i>] {
+        &self.local_vars
+    }
+
+    pub fn equations(&self) -> &[Equation<'i>] {
+        &self.equations
+    }
+
+    pub fn map<F, U>(self, f: F) -> U
+    where
+        F: FnOnce(NodeSignature<'i>, Vec<Var<'i>>, Vec<Equation<'i>>) -> U,
+    {
+        f(self.signature, self.local_vars, self.equations)
+    }
 }
 
 #[derive(Clone, Debug)]
-pub struct File<'a> {
-    nodes: Vec<Node<'a>>,
+pub struct File<'i> {
+    nodes: Vec<Node<'i>>,
 }
 
-impl<'a> File<'a> {
-    pub fn new(nodes: Vec<Node<'a>>) -> Self {
+impl<'i> File<'i> {
+    pub fn new(nodes: Vec<Node<'i>>) -> Self {
         Self { nodes }
+    }
+
+    pub fn map<F, U>(self, f: F) -> U
+    where
+        F: FnOnce(Vec<Node<'i>>) -> U,
+    {
+        f(self.nodes)
+    }
+
+    pub fn nodes(&self) -> &[Node<'i>] {
+        &self.nodes
     }
 }

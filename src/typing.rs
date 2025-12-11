@@ -1,70 +1,139 @@
+use pest::Span;
+
 use crate::{
-    ast::{Expr, ExprVariant, Ident, Literal, NodeSignature, Var, VarType},
+    ast::{
+        BinOp, Equation, Expr, ExprVariant, File, Ident, Literal, Node, NodeSignature, UnOp, Var,
+        VarType,
+    },
     error::{Error, Result},
-    tast::{ExprType, Function, TypedExpr, TypedExprVariant},
+    tast::{ExprType, Function, TypedEquation, TypedExpr, TypedExprVariant, TypedFile, TypedNode},
+    utils::EnvHashMap,
 };
 
-pub struct Env<'a> {
-    nodes: im::HashMap<Ident, NodeSignature<'a>>,
-    vars: im::HashMap<Ident, Var<'a>>,
+#[derive(Debug, Clone)]
+pub struct FileEnv<'i> {
+    nodes: EnvHashMap<Ident, NodeSignature<'i>>,
 }
 
-impl<'a> Env<'a> {
+impl<'i> FileEnv<'i> {
     const INT_OF_REAL: &'static str = "int_of_real";
     const REAL_OF_INT: &'static str = "real_of_int";
 
-    pub fn new() -> Self {
-        Self {
-            nodes: im::HashMap::new(),
-            vars: im::HashMap::new(),
+    pub fn new(file: &File<'i>) -> Result<Self> {
+        let mut nodes = EnvHashMap::<Ident, NodeSignature<'i>>::new();
+        for node in file.nodes() {
+            let sig = node.signature();
+            nodes.insert(node.name().clone(), sig.clone(), |previous| {
+                Error::new(
+                    format!("redeclaration of node `{}`", node.name()),
+                    sig.span(),
+                )
+                .hint(
+                    format!("node `{}` previously defined here", node.name()),
+                    previous.span(),
+                )
+            })?;
         }
+
+        Ok(Self { nodes })
     }
 
-    #[must_use]
-    pub fn add_var(&self, var: Var<'a>) -> Self {
-        Self {
-            nodes: self.nodes.clone(),
-            vars: self.vars.update(var.name().ident().clone(), var),
-        }
+    pub fn find_node(&self, name: &Ident, span: Span<'_>) -> Result<&NodeSignature<'i>> {
+        self.nodes
+            .get(name)
+            .ok_or_else(|| Error::new(format!("node {name} not declared"), span))
     }
-
-    #[must_use]
-    pub fn add_node(&self, node: NodeSignature<'a>) -> Self {
-        Self {
-            nodes: self.nodes.update(node.name().ident().clone(), node),
-            vars: self.vars.clone(),
-        }
-    }
-
-    pub fn find_var(&self, var: &Ident) -> Option<&Var<'a>> {
-        self.vars.get(var)
-    }
-
-    pub fn find_node(&self, node: &Ident) -> Option<&NodeSignature<'a>> {
-        self.nodes.get(node)
-    }
-
-    pub fn find_app(&self, name: &Ident) -> Option<(Function<'a>, Vec<VarType>, ExprType)> {
+    pub fn find_app(
+        &self,
+        name: &Ident,
+        span: Span<'_>,
+    ) -> Result<(Function<'i>, Vec<VarType>, Vec<VarType>)> {
         match &**name {
-            Self::INT_OF_REAL => Some((
+            Self::INT_OF_REAL => Ok((
                 Function::CastFloatToInt,
                 vec![VarType::Float],
-                ExprType::Base(VarType::Int),
+                vec![VarType::Int],
             )),
-            Self::REAL_OF_INT => Some((
+            Self::REAL_OF_INT => Ok((
                 Function::CastIntToFloat,
                 vec![VarType::Int],
-                ExprType::Base(VarType::Float),
+                vec![VarType::Float],
             )),
             _ => {
-                let node = self.find_node(name)?;
-                Some((
-                    Function::Node(node.name().clone()),
+                let node = self.find_node(name, span)?;
+                Ok((
+                    Function::Node(node.spanned_name().clone()),
                     node.input_types(),
-                    node.output_type(),
+                    node.output_types(),
                 ))
             }
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VarMutability {
+    Input,
+    Writeable,
+}
+
+#[derive(Clone, Debug)]
+pub struct NodeEnv<'env, 'i> {
+    nodes: &'env FileEnv<'i>,
+    vars: EnvHashMap<Ident, (Var<'i>, VarMutability)>,
+}
+
+impl<'env, 'i> NodeEnv<'env, 'i> {
+    pub fn new(file: &'env FileEnv<'i>, node: &Node<'i>) -> Result<Self> {
+        let mut this = Self {
+            nodes: file,
+            vars: EnvHashMap::new(),
+        };
+
+        for var in node.input_args() {
+            this.add_var(var.clone(), VarMutability::Input)?;
+        }
+        for var in node.output_args() {
+            this.add_var(var.clone(), VarMutability::Writeable)?;
+        }
+        for var in node.local_vars() {
+            this.add_var(var.clone(), VarMutability::Writeable)?;
+        }
+
+        Ok(this)
+    }
+
+    fn add_var(&mut self, var: Var<'i>, mutability: VarMutability) -> Result<()> {
+        let span = var.span();
+        self.vars
+            .insert(var.name().clone(), (var, mutability), |(previous, _)| {
+                Error::new(
+                    format!("redeclaration of variable `{}`", previous.name()),
+                    span,
+                )
+                .hint(
+                    format!("variable `{}` previously defined here", previous.name()),
+                    previous.span(),
+                )
+            })
+    }
+
+    pub fn find_var(&self, name: &Ident, span: Span<'_>) -> Result<&(Var<'i>, VarMutability)> {
+        self.vars
+            .get(name)
+            .ok_or_else(|| Error::new(format!("unbound variable `{name}`"), span))
+    }
+
+    pub fn find_app(
+        &self,
+        name: &Ident,
+        span: Span<'_>,
+    ) -> Result<(Function<'i>, Vec<VarType>, Vec<VarType>)> {
+        self.nodes.find_app(name, span)
+    }
+
+    pub fn as_var_map(&self) -> &EnvHashMap<Ident, (Var<'i>, VarMutability)> {
+        &self.vars
     }
 }
 
@@ -78,48 +147,50 @@ impl Literal {
     }
 }
 
-impl<'a> Expr<'a> {
-    pub fn typed(self, env: &Env<'a>) -> Result<TypedExpr<'a>> {
-        let (variant, span) = self.into_raw_parts();
-        match variant {
+impl<'i> Expr<'i> {
+    pub fn typed(self, env: &NodeEnv<'_, 'i>) -> Result<TypedExpr<'i>> {
+        self.map(|variant, span| match variant {
             ExprVariant::Lit(lit) => Ok(TypedExpr::new(
                 TypedExprVariant::Lit(lit),
                 lit.as_type().into(),
                 span,
             )),
-            ExprVariant::Ident(ident) => match env.find_var(&ident) {
-                Some(var) => Ok(TypedExpr::new(
-                    TypedExprVariant::Ident(var.name().clone()),
+            ExprVariant::Ident(ident) => {
+                let (var, _) = env.find_var(&ident, span)?;
+                Ok(TypedExpr::new(
+                    TypedExprVariant::Ident(var.spanned_name().clone()),
                     var.typ().into(),
                     span,
-                )),
-                None => Err(Error::new(format!("unbound variable {ident}"), span)),
-            },
+                ))
+            }
             ExprVariant::FunApp(name, args) => {
-                let (name, input_types, output_type) = env
-                    .find_app(&name)
-                    .ok_or_else(|| Error::new(format!("node {name} not declared"), span))?;
+                let (name, input_types, output_types) = env.find_app(&name, span)?;
 
                 let typed_args = args
                     .into_iter()
                     .map(|expr| expr.typed(env))
                     .collect::<Result<Vec<_>>>()?;
 
-                // TODO: check input args
-                let input_type_flat = input_types.iter().copied().collect::<ExprType>();
-                let arg_type_flat = typed_args
+                let arg_type = typed_args
                     .iter()
-                    .map(|expr| expr.typ().clone())
+                    .map(TypedExpr::typ)
+                    .cloned()
                     .collect::<ExprType>();
 
-                if input_type_flat != arg_type_flat {
-                    // TODO better error message
-                    return Err(Error::wrong_type(&input_type_flat, &arg_type_flat, span));
+                if arg_type != (&input_types[..]).into() {
+                    let err = make_args_error(span, &input_types, &typed_args)
+                        .hint("arguments to this function are incorrect", span);
+
+                    let err = match &name {
+                        Function::Node(ident) => err.hint("node defined here", ident.span()),
+                        _ => err,
+                    };
+                    return Err(err);
                 }
 
                 Ok(TypedExpr::new(
                     TypedExprVariant::FunApp(name, typed_args),
-                    output_type,
+                    output_types.into(),
                     span,
                 ))
             }
@@ -132,7 +203,7 @@ impl<'a> Expr<'a> {
                 if typed_if_true.typ() != typed_if_false.typ() {
                     return Err(Error::new(
                         format!(
-                            "`if` and `else` branches have incompatible types ({} vs {})",
+                            "`if` and `else` branches have incompatible types (`{}` vs `{}`)",
                             typed_if_true.typ(),
                             typed_if_false.typ()
                         ),
@@ -149,17 +220,15 @@ impl<'a> Expr<'a> {
             }
             ExprVariant::UnOp(op, expr) => {
                 let typed_expr = expr.typed(env)?;
-                op.apply(typed_expr, span).map_err(|err| {
-                    err.hint(Error::new("operand to this operator is incorrect", span))
-                })
+                op.apply(typed_expr, span)
+                    .map_err(|err| err.hint("operand to this operator is incorrect", span))
             }
             ExprVariant::BinOp(op, lhs, rhs) => {
                 let typed_lhs = lhs.typed(env)?;
                 let typed_rhs = rhs.typed(env)?;
 
-                op.apply(typed_lhs, typed_rhs, span).map_err(|err| {
-                    err.hint(Error::new("operands to this operator are incorrect", span))
-                })
+                op.apply(typed_lhs, typed_rhs, span)
+                    .map_err(|err| err.hint("operands to this operator are incorrect", span))
             }
             ExprVariant::Tuple(exprs) => {
                 let typed_exprs = exprs
@@ -173,6 +242,262 @@ impl<'a> Expr<'a> {
                     typ,
                     span,
                 ))
+            }
+        })
+    }
+}
+
+impl UnOp {
+    pub fn output_type(self, input_type: &ExprType, span: Span<'_>) -> Result<ExprType> {
+        match self {
+            Self::Pre => Ok(input_type.clone()),
+            Self::Minus => {
+                if input_type.is_numeric() {
+                    Ok(input_type.clone())
+                } else {
+                    Err(Error::new(
+                        format!("operator `-` cannot be applied to operand of type {input_type}"),
+                        span,
+                    ))
+                }
+            }
+            Self::Not => {
+                if *input_type == ExprType::Base(VarType::Bool) {
+                    Ok(ExprType::Base(VarType::Bool))
+                } else {
+                    Err(Error::new(
+                        format!("operand of type {input_type} cannot be negated"),
+                        span,
+                    ))
+                }
+            }
+        }
+    }
+
+    pub fn apply<'i>(self, expr: TypedExpr<'i>, span: Span<'i>) -> Result<TypedExpr<'i>> {
+        let typ = self.output_type(expr.typ(), span)?;
+
+        Ok(TypedExpr::new(
+            TypedExprVariant::un_op(self, expr),
+            typ,
+            span,
+        ))
+    }
+}
+
+impl BinOp {
+    pub fn apply<'i>(
+        self,
+        lhs: TypedExpr<'i>,
+        rhs: TypedExpr<'i>,
+        span: Span<'i>,
+    ) -> Result<TypedExpr<'i>> {
+        let output_type = match self {
+            Self::And | Self::Or | Self::Impl => {
+                lhs.check_type(&VarType::Bool.into())?;
+                rhs.check_type(&VarType::Bool.into())?;
+                VarType::Bool.into()
+            }
+            Self::Plus | Self::Minus | Self::Mul | Self::Div => {
+                if lhs.typ().is_numeric() && rhs.typ().is_numeric() {
+                    rhs.check_type(lhs.typ())?;
+                    lhs.typ().clone()
+                } else {
+                    return Err(Error::new(
+                        format!(
+                            "arithmetic operation cannot be applied to operands of type `{}` and `{}`",
+                            lhs.typ(),
+                            rhs.typ()
+                        ),
+                        span,
+                    ));
+                }
+            }
+            Self::Mod => {
+                lhs.check_type(&VarType::Int.into())?;
+                rhs.check_type(&VarType::Int.into())?;
+                VarType::Int.into()
+            }
+            Self::Eq | Self::Neq => {
+                rhs.check_type(lhs.typ())?;
+                VarType::Bool.into()
+            }
+            Self::Gt | Self::Ge | Self::Lt | Self::Le => {
+                if lhs.typ().is_numeric() && rhs.typ().is_numeric() {
+                    rhs.check_type(lhs.typ())?;
+                    VarType::Bool.into()
+                } else {
+                    return Err(Error::new(
+                        format!(
+                            "cannot compare operands of types `{}` and `{}`",
+                            lhs.typ(),
+                            rhs.typ()
+                        ),
+                        span,
+                    ));
+                }
+            }
+            Self::Arrow => {
+                rhs.check_type(lhs.typ())?;
+                lhs.typ().clone()
+            }
+        };
+
+        Ok(TypedExpr::new(
+            TypedExprVariant::bin_op(self, lhs, rhs),
+            output_type,
+            span,
+        ))
+    }
+}
+
+impl<'i> Equation<'i> {
+    pub fn typed(self, env: &NodeEnv<'_, 'i>) -> Result<TypedEquation<'i>> {
+        self.map(|lvalues, expr, span| {
+            let typed_expr = expr.typed(env)?;
+
+            let lvalues_types = lvalues
+                .iter()
+                .map(|lvalue| {
+                    let (var, mutability) = env.find_var(lvalue.ident(), lvalue.span())?;
+
+                    if *mutability == VarMutability::Writeable {
+                        Ok(var.typ())
+                    } else {
+                        Err(Error::new(
+                            format!("cannot assign to immutable variable `{}`", lvalue.ident()),
+                            lvalue.span(),
+                        )
+                        .hint("variable declared in input position here", var.span()))
+                    }
+                })
+                .collect::<Result<ExprType>>()?;
+
+            // TODO better error message
+            typed_expr.check_type(&lvalues_types)?;
+
+            Ok(TypedEquation::new(lvalues, typed_expr, span))
+        })
+    }
+}
+
+impl<'i> Node<'i> {
+    pub fn typed(self, env: &FileEnv<'i>) -> Result<TypedNode<'i>> {
+        let env = NodeEnv::new(env, &self)?;
+        self.map(|signature, local_vars, equations| {
+            let typed_equations = equations
+                .into_iter()
+                .map(|eq| eq.typed(&env))
+                .collect::<Result<Vec<_>>>()?;
+
+            let assigned =
+                typed_equations
+                    .iter()
+                    .try_fold(EnvHashMap::new(), |acc, equation| {
+                        equation.lvalues().iter().try_fold(acc, |acc, lvalue| {
+                            acc.with(lvalue.ident().clone(), lvalue.span(), |previous| {
+                                Error::new(
+                                    format!(
+                                        "cannot assign to variable `{}` more than once",
+                                        lvalue.ident()
+                                    ),
+                                    lvalue.span(),
+                                )
+                                .hint(
+                                    format!(
+                                        "variable `{}` previously assigned here",
+                                        lvalue.ident()
+                                    ),
+                                    *previous,
+                                )
+                            })
+                        })
+                    })?;
+
+            // This should be checked when type-checking equations
+            assert_eq!(assigned.difference(env.as_var_map()).count(), 0);
+
+            let unassigned = env
+                .as_var_map()
+                .difference(&assigned)
+                .filter(|(_, (_, mutability))| *mutability == VarMutability::Writeable)
+                .collect::<Vec<_>>();
+
+            if unassigned.is_empty() {
+                Ok(TypedNode::new(signature, local_vars, typed_equations))
+            } else {
+                let err = Error::new(
+                    format!("variable `{}` is not assigned", unassigned[0].0),
+                    unassigned[0].1.0.span(),
+                );
+                let err = unassigned[1..].iter().fold(err, |err, (ident, (var, _))| {
+                    err.hint(
+                        format!("additionally, variable `{}` is not assigned", ident),
+                        var.span(),
+                    )
+                });
+                Err(err)
+            }
+        })
+    }
+}
+
+impl<'i> File<'i> {
+    pub fn typed(self) -> Result<TypedFile<'i>> {
+        let env = FileEnv::new(&self)?;
+        self.map(|nodes| {
+            let typed_nodes = nodes
+                .into_iter()
+                .map(|node| node.typed(&env))
+                .collect::<Result<_>>()?;
+            Ok(TypedFile::new(typed_nodes))
+        })
+    }
+}
+
+fn make_args_error(span: Span<'_>, expected: &[VarType], actual: &[TypedExpr<'_>]) -> Error {
+    fn wrong_argument_count(span: Span<'_>, expected: usize, actual: usize) -> Error {
+        Error::new(
+            format!("expected `{expected}` arguments, got `{actual}` instead"),
+            span,
+        )
+    }
+    fn too_many_arguments(span: Span<'_>, expected: usize) -> Error {
+        if expected == 0 {
+            Error::new("this function does not expect arguments", span)
+        } else {
+            Error::new(
+                format!("unexpected argument; only {} arguments expected", expected),
+                span,
+            )
+        }
+    }
+    match actual {
+        [actual] => match actual.variant() {
+            TypedExprVariant::Tuple(exprs) => make_args_error(span, expected, exprs),
+            _ => {
+                if actual.typ().is_tuple() || expected.len() == 1 {
+                    actual.check_type(&expected.into()).unwrap_err()
+                } else if let Some(first_expected) = expected.first() {
+                    if let Err(err) = actual.check_type(&first_expected.into()) {
+                        return err;
+                    }
+                    wrong_argument_count(span, expected.len(), 1)
+                } else {
+                    too_many_arguments(actual.span(), 0)
+                }
+            }
+        },
+        _ => {
+            for (expected, actual) in std::iter::zip(expected, actual) {
+                if let Err(err) = actual.check_type(&expected.into()) {
+                    return err;
+                }
+            }
+            if expected.len() > actual.len() {
+                wrong_argument_count(span, expected.len(), actual.len())
+            } else {
+                too_many_arguments(actual[expected.len()].span(), expected.len())
             }
         }
     }

@@ -65,39 +65,39 @@ macro_rules! match_inner {
     }};
 }
 
-trait IntoPairs<'a> {
-    fn into_pairs(self) -> Pairs<'a, Rule>;
+trait IntoPairs<'i> {
+    fn into_pairs(self) -> Pairs<'i, Rule>;
 }
-impl<'a> IntoPairs<'a> for Pairs<'a, Rule> {
-    fn into_pairs(self) -> Pairs<'a, Rule> {
+impl<'i> IntoPairs<'i> for Pairs<'i, Rule> {
+    fn into_pairs(self) -> Pairs<'i, Rule> {
         self
     }
 }
-impl<'a> IntoPairs<'a> for Pair<'a, Rule> {
-    fn into_pairs(self) -> Pairs<'a, Rule> {
+impl<'i> IntoPairs<'i> for Pair<'i, Rule> {
+    fn into_pairs(self) -> Pairs<'i, Rule> {
         self.into_inner()
     }
 }
 
-pub trait Parse<'a>: Sized {
+pub trait Parse<'i>: Sized {
     const RULE: Rule;
 
-    fn parse(input: Pair<'a, Rule>) -> Result<Self>;
+    fn parse(input: Pair<'i, Rule>) -> Result<Self>;
 
-    fn parse_list(input: Pairs<'a, Rule>) -> Result<Vec<Self>> {
+    fn parse_list(input: Pairs<'i, Rule>) -> Result<Vec<Self>> {
         input.map(Self::parse).collect()
     }
 
-    fn parse_str(input: &'a str) -> Result<Self> {
+    fn parse_str(input: &'i str) -> Result<Self> {
         let pairs = RusyParser::parse(Self::RULE, input)?;
         match_inner!(pairs = [Self::RULE as pair] => Self::parse(pair))
     }
 }
 
-impl<'a> Parse<'a> for Expr<'a> {
+impl<'i> Parse<'i> for Expr<'i> {
     const RULE: Rule = Rule::expr;
 
-    fn parse(input: Pair<'a, Rule>) -> Result<Self> {
+    fn parse(input: Pair<'i, Rule>) -> Result<Self> {
         fn parse_if_then_else(input: Pair<'_, Rule>) -> Result<ExprVariant<'_>> {
             match_inner!(input = [Rule::IF, _ as cond, Rule::THEN, _ as if_true, Rule::ELSE, _ as if_false] => {
                Ok(ExprVariant::if_then_else(Expr::parse(cond)?, Expr::parse(if_true)?, Expr::parse(if_false)?))
@@ -129,7 +129,7 @@ impl<'a> Parse<'a> for Expr<'a> {
                 Ok(Self::new(variant?, span))
             })
             .map_infix(|lhs, op, rhs| {
-                fn aux<'a>(lhs: Expr<'a>, op: Rule, span: Span<'a>, rhs: Expr<'a>) -> Expr<'a> {
+                fn aux<'i>(lhs: Expr<'i>, op: Rule, span: Span<'i>, rhs: Expr<'i>) -> Expr<'i> {
                     let op = match op {
                         Rule::PLUS => BinOp::Plus,
                         Rule::MINUS => BinOp::Minus,
@@ -178,22 +178,22 @@ impl<'a> Parse<'a> for Expr<'a> {
     }
 }
 
-impl<'a> Parse<'a> for Equation<'a> {
+impl<'i> Parse<'i> for Equation<'i> {
     const RULE: Rule = Rule::eq;
 
-    fn parse(input: Pair<'a, Rule>) -> Result<Self> {
+    fn parse(input: Pair<'i, Rule>) -> Result<Self> {
         match_inner!(input = [_ as pattern, Rule::EQUAL as eq, _ as expr] => {
-            let lvalues = Ident::parse_list(pattern.into_inner())?;
+            let lvalues = SpannedIdent::parse_list(pattern.into_inner())?;
             let expr = Expr::parse(expr)?;
             Ok(Self::new(lvalues, expr, eq.as_span()))
         })
     }
 }
 
-impl<'a> Parse<'a> for Node<'a> {
+impl<'i> Parse<'i> for Node<'i> {
     const RULE: Rule = Rule::node;
 
-    fn parse(input: Pair<'a, Rule>) -> Result<Self> {
+    fn parse(input: Pair<'i, Rule>) -> Result<Self> {
         match_inner!(input = [Rule::NODE, _ as name, _ as input_args, Rule::RETURNS, _ as output_args, _ as local_vars, Rule::LET, _ as body, Rule::TEL] => {
             let name = SpannedIdent::parse(name)?;
 
@@ -217,10 +217,10 @@ impl<'a> Parse<'a> for Node<'a> {
     }
 }
 
-impl<'a> Parse<'a> for File<'a> {
+impl<'i> Parse<'i> for File<'i> {
     const RULE: Rule = Rule::file;
 
-    fn parse(input: Pair<'a, Rule>) -> Result<Self> {
+    fn parse(input: Pair<'i, Rule>) -> Result<Self> {
         input
             .into_inner()
             .filter_map(|pair| match pair.as_rule() {
@@ -232,18 +232,21 @@ impl<'a> Parse<'a> for File<'a> {
     }
 }
 
-impl<'a> Var<'a> {
-    fn parse_params(input: Pair<'a, Rule>) -> impl Iterator<Item = Result<Self>> {
-        enum Iter<'a> {
-            Ok(VarType, Pairs<'a, Rule>),
+impl<'i> Var<'i> {
+    fn parse_params(input: Pair<'i, Rule>) -> impl Iterator<Item = Result<Self>> {
+        enum Iter<'i> {
+            Ok {
+                typ: VarType,
+                pairs: Pairs<'i, Rule>,
+            },
             Err(Error),
             Consumed,
         }
-        impl<'a> Iterator for Iter<'a> {
-            type Item = Result<Var<'a>>;
+        impl<'i> Iterator for Iter<'i> {
+            type Item = Result<Var<'i>>;
             fn next(&mut self) -> Option<Self::Item> {
                 match self {
-                    Self::Ok(typ, pairs) => {
+                    Self::Ok { typ, pairs } => {
                         let name = SpannedIdent::parse(pairs.next()?).unwrap();
                         Some(Ok(Var::new(name, *typ)))
                     }
@@ -258,36 +261,39 @@ impl<'a> Var<'a> {
 
         match_inner!(input = [_ as names, _ as typ] => {
             match VarType::parse(typ) {
-                Ok(typ) => Iter::Ok(typ, names.into_inner()),
+                Ok(typ) => Iter::Ok { typ, pairs: names.into_inner() },
                 Err(error) => Iter::Err(error)
             }
         })
     }
 
-    fn parse_param_list(input: Pairs<'a, Rule>) -> Result<Vec<Self>> {
+    fn parse_param_list<I>(input: Pairs<'i, Rule>) -> Result<I>
+    where
+        I: FromIterator<Self>,
+    {
         input.flat_map(Self::parse_params).collect()
     }
 }
 
-impl<'a> Parse<'a> for VarType {
+impl<'i> Parse<'i> for VarType {
     const RULE: Rule = Rule::typ;
 
-    fn parse(input: Pair<'a, Rule>) -> Result<Self> {
+    fn parse(input: Pair<'i, Rule>) -> Result<Self> {
         match_inner!(input = [_ as typ] => {
             match typ.as_rule() {
                 Rule::BOOL => Ok(Self::Bool),
                 Rule::INT => Ok(Self::Int),
                 Rule::REAL => Ok(Self::Float),
-                _ => Err(Error::new(format!("unrecognized type: {}", typ.as_str()), typ.as_span()).into())
+                _ => Err(Error::new(format!("unrecognized type: `{}`", typ.as_str()), typ.as_span()).into())
             }
         })
     }
 }
 
-impl<'a> Parse<'a> for Literal {
+impl<'i> Parse<'i> for Literal {
     const RULE: Rule = Rule::literal;
 
-    fn parse(input: Pair<'a, Rule>) -> Result<Self> {
+    fn parse(input: Pair<'i, Rule>) -> Result<Self> {
         match_inner!(input = [_ as input] => {
             match input.as_rule() {
                 Rule::LIT_FALSE => Ok(Literal::LitBool(false)),
@@ -310,17 +316,17 @@ impl<'a> Parse<'a> for Literal {
     }
 }
 
-impl<'a> Parse<'a> for Ident {
+impl<'i> Parse<'i> for Ident {
     const RULE: Rule = Rule::ident;
 
-    fn parse(input: Pair<'a, Rule>) -> Result<Self> {
+    fn parse(input: Pair<'i, Rule>) -> Result<Self> {
         Ok(input.as_str().into())
     }
 }
-impl<'a> Parse<'a> for SpannedIdent<'a> {
+impl<'i> Parse<'i> for SpannedIdent<'i> {
     const RULE: Rule = Rule::ident;
 
-    fn parse(input: Pair<'a, Rule>) -> Result<Self> {
+    fn parse(input: Pair<'i, Rule>) -> Result<Self> {
         let span = input.as_span();
         Ident::parse(input).map(|ident| Self::new(ident, span))
     }
@@ -331,7 +337,7 @@ mod tests {
     use pest::Span;
 
     use crate::{
-        ast::{BinOp, Equation, Expr, ExprVariant, File, Literal, Node, UnOp},
+        ast::{BinOp, Equation, Expr, ExprVariant, File, Literal, Node, SpannedIdent, UnOp},
         parser::Parse,
     };
 
@@ -361,7 +367,7 @@ mod tests {
         assert_eq!(
             eq,
             Equation::new(
-                vec!["x".into()],
+                vec![SpannedIdent::new("x".into(), Span::new("", 0, 0).unwrap())],
                 make_expr(ExprVariant::BinOp(
                     BinOp::Plus,
                     Box::new(make_expr(ExprVariant::Ident("y".into()))),
