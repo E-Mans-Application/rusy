@@ -537,13 +537,13 @@ fn test_type() {
         "
     node t(x: int) returns (y, z: int); let
   y = z;
-  z = pre y;
+  z =  if x > 0 then pre y else pre z;
 tel",
     )
     .unwrap()
     .typed()
     .unwrap()
-    .schedule()
+    .validate()
     {
         println!("{err}");
     }
