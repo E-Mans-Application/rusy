@@ -1,17 +1,11 @@
-use std::{
-    fmt::Display,
-    sync::Arc,
-};
+use std::{fmt::Display, sync::Arc};
 
 use derive_more::{AsRef, Deref, From, Into};
 use derive_where::derive_where;
 use pest::Span;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, From, Into, AsRef, Deref)]
-pub struct Ident(
-    #[deref(forward)]
-    Arc<str>,
-);
+pub struct Ident(#[deref(forward)] Arc<str>);
 
 impl From<&str> for Ident {
     fn from(value: &str) -> Self {
@@ -31,6 +25,10 @@ pub struct SpannedIdent<'i> {
 impl<'i> SpannedIdent<'i> {
     pub fn new(ident: Ident, span: Span<'i>) -> Self {
         Self { ident, span }
+    }
+
+    pub(crate) fn new_unspanned(name: Ident) -> Self {
+        Self::new(name, Span::new("", 0, 0).unwrap())
     }
 
     pub fn span(&self) -> Span<'i> {
@@ -158,6 +156,10 @@ pub struct Var<'i> {
 impl<'i> Var<'i> {
     pub fn new(name: SpannedIdent<'i>, typ: VarType) -> Self {
         Self { name, typ }
+    }
+
+    pub(crate) fn new_unspanned(name: Ident, typ: VarType) -> Self {
+        Self::new(SpannedIdent::new_unspanned(name), typ)
     }
 
     pub fn spanned_name(&self) -> &SpannedIdent<'i> {
@@ -311,11 +313,11 @@ impl<'i> Node<'i> {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct File<'i> {
+pub struct FileAst<'i> {
     nodes: Vec<Node<'i>>,
 }
 
-impl<'i> File<'i> {
+impl<'i> FileAst<'i> {
     pub fn new(nodes: Vec<Node<'i>>) -> Self {
         Self { nodes }
     }

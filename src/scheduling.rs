@@ -16,7 +16,9 @@ impl TypedExpr<'_> {
                 acc.insert(var.ident().clone());
                 acc
             }
-            TypedExprVariant::FunApp(_, exprs) | TypedExprVariant::Tuple(exprs) => {
+            TypedExprVariant::NodeApp(_, exprs)
+            | TypedExprVariant::BuiltinCall(_, _, exprs)
+            | TypedExprVariant::Tuple(exprs) => {
                 exprs.iter().fold(acc, |acc, expr| expr.instant_dep(acc))
             }
             TypedExprVariant::IfThenElse(cond, if_true, if_false) => {

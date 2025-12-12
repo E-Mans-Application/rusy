@@ -2,83 +2,65 @@ use pest::Span;
 
 use crate::{
     ast::{
-        BinOp, Equation, Expr, ExprVariant, File, Ident, Literal, Node, NodeSignature,
-        SpannedIdent, UnOp, Var, VarType,
+        BinOp, Equation, Expr, ExprVariant, FileAst, Ident, Literal, Node, SpannedIdent, UnOp, Var,
+        VarType,
     },
+    builtins,
     error::{Error, Result},
-    tast::{ExprType, Function, TypedEquation, TypedExpr, TypedExprVariant, TypedFile, TypedNode},
+    tast::{
+        BuiltinFunction, ExprType, Function, TypedEquation, TypedExpr, TypedExprVariant, TypedFile,
+        TypedNode,
+    },
     utils::EnvHashMap,
 };
 
 #[derive(Debug, Clone)]
 pub struct FileEnv<'i> {
-    nodes: EnvHashMap<Ident, NodeSignature<'i>>,
+    nodes: EnvHashMap<Ident, Function<'i>>,
 }
 
 impl<'i> FileEnv<'i> {
     pub fn new() -> Result<Self> {
-        Ok(Self {
+        Self {
             nodes: EnvHashMap::new(),
-        })
+        }
+        .add_builtin(builtins::int_of_real())?
+        .add_builtin(builtins::real_of_int())
     }
 
-    pub fn add_node(mut self, node: &TypedNode<'i>) -> Result<Self> {
-        let sig = node.signature();
+    pub fn add_builtin(self, builtin: BuiltinFunction) -> Result<Self> {
+        self.add_function(Function::Builtin(builtin))
+    }
 
-        if Function::is_builtin(sig.name()) {
-            return Err(Error::new(
-                format!("redeclaration of builtin function {}", node.name()),
-                sig.span(),
-            ));
-        }
+    pub fn add_node(self, node: &TypedNode<'i>) -> Result<Self> {
+        self.add_function(Function::Node(node.signature().clone()))
+    }
 
-        self.nodes
-            .insert(node.name().clone(), sig.clone(), |previous| {
-                Error::new(
-                    format!("redeclaration of node `{}`", node.name()),
-                    sig.span(),
-                )
-                .hint(
-                    format!("node `{}` previously defined here", node.name()),
-                    previous.span(),
-                )
-            })?;
+    fn add_function(mut self, function: Function<'i>) -> Result<Self> {
+        let span = function.span_or_placeholder();
+        self.nodes.insert(
+            function.name().clone(),
+            function,
+            |previous| match previous {
+                Function::Builtin(builtin) => Error::new(
+                    format!("cannot redeclare builtin function `{}`", builtin.name()),
+                    span,
+                ),
+                Function::Node(previous) => {
+                    Error::new(format!("redeclaration of node `{}`", previous.name()), span).hint(
+                        format!("node `{}` previously defined here", previous.name()),
+                        previous.span(),
+                    )
+                }
+            },
+        )?;
         Ok(self)
     }
 
-    pub fn find_node(&self, name: &SpannedIdent<'i>) -> Result<&NodeSignature<'i>> {
-        let ident = name.ident();
+    pub fn find_app(&self, name: &SpannedIdent<'_>) -> Result<&Function<'i>> {
         self.nodes
-            .get(ident)
-            .ok_or_else(|| Error::new(format!("unbound node `{ident}`"), name.span()))
-    }
-    pub fn find_app(
-        &self,
-        name: SpannedIdent<'i>,
-    ) -> Result<(Function<'i>, Vec<VarType>, Vec<VarType>)> {
-        match &**name.ident() {
-            Function::INT_OF_REAL => Ok((
-                Function::CastFloatToInt,
-                vec![VarType::Float],
-                vec![VarType::Int],
-            )),
-            Function::REAL_OF_INT => Ok((
-                Function::CastIntToFloat,
-                vec![VarType::Int],
-                vec![VarType::Float],
-            )),
-            _ => {
-                let node = self.find_node(&name)?;
-                Ok((
-                    Function::Node {
-                        call: name,
-                        decl: node.span(),
-                    },
-                    node.input_types(),
-                    node.output_types(),
-                ))
-            }
-        }
+            .get(name.ident())
+            .ok_or_else(|| Error::new(format!("unbound node `{name}`"), name.span()))
     }
 }
 
@@ -129,17 +111,14 @@ impl<'env, 'i> NodeEnv<'env, 'i> {
             })
     }
 
-    pub fn find_var(&self, name: &SpannedIdent<'i>) -> Result<&(Var<'i>, VarMutability)> {
+    pub fn find_var(&self, name: &SpannedIdent<'_>) -> Result<&(Var<'i>, VarMutability)> {
         let ident = name.ident();
         self.vars
             .get(ident)
             .ok_or_else(|| Error::new(format!("unbound variable `{ident}`"), name.span()))
     }
 
-    pub fn find_app(
-        &self,
-        name: SpannedIdent<'i>,
-    ) -> Result<(Function<'i>, Vec<VarType>, Vec<VarType>)> {
+    pub fn find_app(&self, name: &SpannedIdent<'_>) -> Result<&Function<'i>> {
         self.nodes.find_app(name)
     }
 
@@ -177,31 +156,38 @@ impl<'i> Expr<'i> {
                 ))
             }
             ExprVariant::FunApp(name, args) => {
-                let (name, input_types, output_types) = env.find_app(name.clone())?;
+                let function: &Function<'_> = env.find_app(name)?;
 
                 let typed_args = args
                     .into_iter()
                     .map(|expr| expr.typed(env))
                     .collect::<Result<Vec<_>>>()?;
 
-                type_check_args(span, &input_types, &typed_args)
+                type_check_args(span, &function.input_types(), &typed_args)
                     .map_err(|err| err.hint("arguments to this function are incorrect", span))
-                    .map_err(|err| match &name {
-                        Function::Node { decl, .. } => err.hint(
+                    .map_err(|err| match &function {
+                        Function::Node(node) => err.hint(
                             format!(
                                 "node defined here with arguments {}",
-                                ExprType::from(&input_types[..])
+                                ExprType::from(&*function.input_types())
                             ),
-                            *decl,
+                            node.span(),
                         ),
                         _ => err,
                     })?;
 
-                Ok(TypedExpr::new(
-                    TypedExprVariant::FunApp(name, typed_args),
-                    output_types.into(),
-                    span,
-                ))
+                match function {
+                    Function::Builtin(builtin) => Ok(TypedExpr::new(
+                        TypedExprVariant::BuiltinCall(name.clone(), builtin.body(), typed_args),
+                        builtin.output_type().clone(),
+                        span,
+                    )),
+                    Function::Node(node) => Ok(TypedExpr::new(
+                        TypedExprVariant::NodeApp(name.clone(), typed_args),
+                        node.output_types().into(),
+                        span,
+                    )),
+                }
             }
             ExprVariant::IfThenElse(cond, if_true, if_false) => {
                 let typed_cond = cond.typed(env)?;
@@ -453,11 +439,16 @@ impl<'i> Node<'i> {
     }
 }
 
-impl<'i> File<'i> {
+impl<'i> FileAst<'i> {
     pub fn typed(self) -> Result<TypedFile<'i>> {
         let env = FileEnv::new()?;
+        let (_, typed_file) = self.typed_with_env(env)?;
+        Ok(typed_file)
+    }
+
+    pub fn typed_with_env(self, env: FileEnv<'i>) -> Result<(FileEnv<'i>, TypedFile<'i>)> {
         self.map(|nodes| {
-            let (_, typed_nodes) =
+            let (env, typed_nodes) =
                 nodes
                     .into_iter()
                     .try_fold((env, vec![]), |(env, mut typed_nodes), node| {
@@ -466,7 +457,7 @@ impl<'i> File<'i> {
                         typed_nodes.push(typed_node);
                         Ok::<_, Error>((env, typed_nodes))
                     })?;
-            Ok(TypedFile::new(typed_nodes))
+            Ok((env, TypedFile::new(typed_nodes)))
         })
     }
 }

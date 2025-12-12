@@ -8,7 +8,7 @@ use pest_derive::Parser;
 
 use crate::{
     ast::{
-        BinOp, Equation, Expr, ExprVariant, File, Ident, Literal, Node, NodeSignature,
+        BinOp, Equation, Expr, ExprVariant, FileAst, Ident, Literal, Node, NodeSignature,
         SpannedIdent, UnOp, Var, VarType,
     },
     error::{Error, Result},
@@ -232,7 +232,7 @@ impl<'i> Parse<'i> for Node<'i> {
     }
 }
 
-impl<'i> Parse<'i> for File<'i> {
+impl<'i> Parse<'i> for FileAst<'i> {
     const RULE: Rule = Rule::file;
 
     fn parse(input: Pair<'i, Rule>) -> Result<Self> {
@@ -352,7 +352,7 @@ mod tests {
     use pest::Span;
 
     use crate::{
-        ast::{BinOp, Equation, Expr, ExprVariant, File, Ident, Literal, Node, SpannedIdent, UnOp},
+        ast::{BinOp, Equation, Expr, ExprVariant, FileAst, Ident, Literal, Node, SpannedIdent, UnOp},
         parser::Parse,
     };
 
@@ -425,14 +425,14 @@ mod tests {
 
     #[test]
     fn test_file_empty() {
-        File::parse_str("").unwrap();
+        FileAst::parse_str("").unwrap();
     }
 
     #[test]
     fn test_file_simple() {
         println!(
             "{:?}",
-            File::parse_str(
+            FileAst::parse_str(
                 "
             node check (x: bool) returns (OK: bool);
             var n1, n2: int;

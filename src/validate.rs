@@ -28,10 +28,7 @@ impl<'i> TypedExpr<'i> {
                 "this expression is not initialized, but is expected to be initialized",
                 self.span(),
             )
-            .hint(
-                "the uninitialized value originates from here",
-                root,
-            ))
+            .hint("the uninitialized value originates from here", root))
         } else {
             Ok(())
         }
@@ -41,7 +38,7 @@ impl<'i> TypedExpr<'i> {
             TypedExprVariant::Lit(_) | TypedExprVariant::Ident(_) => {
                 Ok(Initialization::Initialized)
             }
-            TypedExprVariant::FunApp(_, args) => {
+            TypedExprVariant::NodeApp(_, args) | TypedExprVariant::BuiltinCall(_, _, args) => {
                 for arg in args {
                     arg.require_initialized()?;
                 }

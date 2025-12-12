@@ -3,7 +3,11 @@ name = "rusy"
 version = "0.1.0"
 edition = "2024"
 
+[lib]
+name = "rusy_lib"
+
 [dependencies]
+clap = { version = "4.5.53", features = ["derive"] }
 derive-where = "1.6.0"
 derive_more = { version = "2.1.0", features = ["as_ref", "deref", "from", "into"] }
 lazy_static = "1.5.0"

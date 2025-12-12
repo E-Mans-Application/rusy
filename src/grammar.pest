@@ -5,22 +5,22 @@ SEMICOL = _{ ";" }
 COLON   = _{ ":" }
 EQUAL   =  { "=" }
 
-PLUS  =  { "+" }
-MINUS =  { "-" }
-UMINUS = { MINUS }
-MUL   =  { "*" }
-DIV   = @{ "/" | ("div" ~ SEPARATOR) }
-GT    =  { ">" }
-GE    =  { ">=" }
-LT    =  { "<" }
-LE    =  { "<=" }
-NEQ   =  { "<>" }
-AND   = @{ "and" ~ SEPARATOR }
-OR    = @{ "or" ~ SEPARATOR }
-MOD   = @{ "mod" ~ SEPARATOR }
-FBY   = @{ "fby" ~ SEPARATOR }
-PRE   = @{ "pre" ~ SEPARATOR }
-NOT   = @{ "not" ~ SEPARATOR }
+PLUS   =  { "+" }
+MINUS  =  { "-" }
+UMINUS =  { MINUS }
+MUL    =  { "*" }
+DIV    = @{ "/" | ("div" ~ SEPARATOR) }
+GT     =  { ">" }
+GE     =  { ">=" }
+LT     =  { "<" }
+LE     =  { "<=" }
+NEQ    =  { "<>" }
+AND    = @{ "and" ~ SEPARATOR }
+OR     = @{ "or" ~ SEPARATOR }
+MOD    = @{ "mod" ~ SEPARATOR }
+FBY    = @{ "fby" ~ SEPARATOR }
+PRE    = @{ "pre" ~ SEPARATOR }
+NOT    = @{ "not" ~ SEPARATOR }
 
 IMPL  = { "=>" }
 ARROW = { "->" }
@@ -29,6 +29,8 @@ BOOL     = @{ "bool" ~ SEPARATOR }
 INT      = @{ "int" ~ SEPARATOR }
 REAL     = @{ "real" ~ SEPARATOR }
 prim_typ = _{ BOOL | INT | REAL }
+
+OPEN = @{ "open" ~ SEPARATOR }
 
 LET     = @{ "let" ~ SEPARATOR }
 TEL     = @{ "tel" ~ SEPARATOR }
@@ -42,55 +44,54 @@ THEN  = @{ "then" ~ SEPARATOR }
 ELSE  = @{ "else" ~ SEPARATOR }
 CONST = @{ "const" ~ SEPARATOR }
 
-keyword = _{ LET | TEL | NODE | RETURNS | VAR | END | IF | THEN | ELSE | AND | CONST | DIV | MOD | NOT | OR | PRE | FBY | LIT_TRUE | LIT_FALSE | prim_typ }
+keyword = _{ LET | TEL | NODE | RETURNS | VAR | END | IF | THEN | ELSE | CONST | bin_op | LIT_TRUE | LIT_FALSE | OPEN | prim_typ }
 
 ident = @{ !keyword ~ ASCII_ALPHA ~ (ASCII_ALPHANUMERIC | "_")* }
 
 exponent = @{ ("e" | "E") ~ ("+" | "-")? ~ ASCII_DIGIT+ }
 float    = @{ (ASCII_DIGIT+ ~ "." ~ ASCII_DIGIT* ~ exponent?) | (ASCII_DIGIT* ~ "." ~ ASCII_DIGIT+ ~ exponent?) | (ASCII_DIGIT+ ~ exponent) }
-int = @{ ASCII_DIGIT+ }
+int      = @{ ASCII_DIGIT+ }
 
 LIT_TRUE  = ${ "true" ~ SEPARATOR }
 LIT_FALSE = ${ "false" ~ SEPARATOR }
 
-typ        = { prim_typ }
-ident_list = { ident ~ (COMMA ~ ident)* }
-params     = { ident_list ~ COLON ~ typ }
+typ        =  { prim_typ }
+ident_list =  { ident ~ (COMMA ~ ident)* }
+params     =  { ident_list ~ COLON ~ typ }
 param_list = _{ params ~ (SEMICOL ~ params)* }
 
-literal = { LIT_TRUE | LIT_FALSE | float | int }
+literal =  { LIT_TRUE | LIT_FALSE | float | int }
 un_op   = _{ UMINUS | NOT | PRE }
 bin_op  = _{ ARROW | IMPL | PLUS | MINUS | MUL | DIV | GT | GE | LT | LE | EQUAL | NEQ | AND | OR | MOD | FBY }
 
-expr_list = { expr ~ (COMMA ~ expr)* }
-fun_call = { ident ~ LPAREN ~ expr_list? ~ RPAREN }
+expr_list    = { expr ~ (COMMA ~ expr)* }
+fun_call     = { ident ~ LPAREN ~ expr_list? ~ RPAREN }
 if_then_else = { IF ~ expr ~ THEN ~ expr ~ ELSE ~ expr }
 
-expr_simple = _{
+expr_simple = _{  
   | (LPAREN ~ expr_list ~ RPAREN)
-  | literal  
+  | literal
   | fun_call
   | ident
   | if_then_else
-
 }
-expr        = { (un_op* ~ expr_simple ~ (bin_op ~ un_op* ~ expr_simple)*) }
+expr        =  { (un_op* ~ expr_simple ~ (bin_op ~ un_op* ~ expr_simple)*) }
 
 eq      = { pattern ~ EQUAL ~ expr ~ SEMICOL }
 pattern = { ident | (LPAREN ~ (ident ~ COMMA)+ ~ ident ~ RPAREN) }
 
-input_args = { param_list? }
+input_args  = { param_list? }
 output_args = { param_list }
-local_vars = { (VAR ~ param_list ~ SEMICOL)? }
-node_body = { eq* }
+local_vars  = { (VAR ~ param_list ~ SEMICOL)? }
+node_body   = { eq* }
 
 node = {
-  NODE ~ ident ~ LPAREN ~ input_args ~ RPAREN ~ RETURNS ~ LPAREN ~ output_args ~ RPAREN ~ SEMICOL ~ local_vars ~ LET ~ node_body ~ TEL ~ SEMICOL?
+    NODE ~ ident ~ LPAREN ~ input_args ~ RPAREN ~ RETURNS ~ LPAREN ~ output_args ~ RPAREN ~ SEMICOL ~ local_vars ~ LET ~ node_body ~ TEL ~ SEMICOL?
 }
 
 file = { SOI ~ node* ~ EOI }
 
-NEWLINE = _{ "\r\n" | "\n" }
+NEWLINE    = _{ "\r\n" | "\n" }
 WHITESPACE = _{ " " | "\t" | NEWLINE }
 SEPARATOR  = _{ &EOI | !(ASCII_ALPHANUMERIC | "_") }
 COMMENT    = _{ ("/*" ~ (!"*/" ~ ANY)* ~ "*/") | ("--" ~ (!NEWLINE ~ ANY)* ~ NEWLINE) }

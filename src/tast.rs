@@ -1,7 +1,8 @@
-use std::{fmt::Display, sync::Arc};
+use std::{borrow::Cow, fmt::Display, sync::Arc};
 
 use derive_where::derive_where;
 use pest::Span;
+use proc_macro2::TokenStream;
 
 use crate::{
     ast::{BinOp, Ident, Literal, NodeSignature, SpannedIdent, UnOp, Var, VarType},
@@ -105,22 +106,85 @@ impl Display for ExprType {
     }
 }
 
+pub type BuiltinBody = for<'i> fn(&[TokenStream]) -> TokenStream;
+
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
-pub enum Function<'i> {
-    CastIntToFloat,
-    CastFloatToInt,
-    Node {
-        call: SpannedIdent<'i>,
-        decl: Span<'i>,
-    },
+pub struct BuiltinFunction {
+    name: Ident,
+    input_types: Arc<[VarType]>,
+    output_type: ExprType,
+    body: BuiltinBody,
 }
 
-impl Function<'_> {
-    pub const INT_OF_REAL: &'static str = "int_of_real";
-    pub const REAL_OF_INT: &'static str = "real_of_int";
+impl BuiltinFunction {
+    pub fn new(
+        name: Ident,
+        input_types: Arc<[VarType]>,
+        output_type: ExprType,
+        body: BuiltinBody,
+    ) -> Self {
+        Self {
+            name,
+            input_types,
+            output_type,
+            body,
+        }
+    }
 
-    pub fn is_builtin(name: &str) -> bool {
-        name == Self::INT_OF_REAL || name == Self::REAL_OF_INT
+    pub fn name(&self) -> &Ident {
+        &self.name
+    }
+
+    pub fn input_types(&self) -> &[VarType] {
+        &self.input_types
+    }
+
+    pub fn output_type(&self) -> &ExprType {
+        &self.output_type
+    }
+
+    pub fn body(&self) -> BuiltinBody {
+        self.body
+    }
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+pub enum Function<'i> {
+    Builtin(BuiltinFunction),
+    Node(NodeSignature<'i>),
+}
+
+impl<'i> Function<'i> {
+    pub fn name(&self) -> &Ident {
+        match self {
+            Self::Builtin(builtin) => builtin.name(),
+            Self::Node(node) => node.name(),
+        }
+    }
+
+    pub fn input_types(&self) -> Cow<'_, [VarType]> {
+        match self {
+            Self::Builtin(builtin) => Cow::Borrowed(builtin.input_types()),
+            Self::Node(node) => Cow::Owned(node.input_types()),
+        }
+    }
+
+    pub fn output_type(&self) -> ExprType {
+        match self {
+            Self::Builtin(builtin) => builtin.output_type().clone(),
+            Self::Node(node) => node.output_types().into_iter().collect(),
+        }
+    }
+
+    pub fn span_or_placeholder(&self) -> Span<'i> {
+        match self {
+            Self::Builtin(_) => Span::new("{BUILTIN}", 0, 9).unwrap(),
+            Self::Node(node) => node.span(),
+        }
+    }
+
+    pub fn is_builtin(&self) -> bool {
+        matches!(self, Self::Builtin(_))
     }
 }
 
@@ -128,7 +192,8 @@ impl Function<'_> {
 pub enum TypedExprVariant<'i> {
     Lit(Literal),
     Ident(SpannedIdent<'i>),
-    FunApp(Function<'i>, Vec<TypedExpr<'i>>),
+    NodeApp(SpannedIdent<'i>, Vec<TypedExpr<'i>>),
+    BuiltinCall(SpannedIdent<'i>, BuiltinBody, Vec<TypedExpr<'i>>),
     IfThenElse(Box<TypedExpr<'i>>, Box<TypedExpr<'i>>, Box<TypedExpr<'i>>),
     UnOp(UnOp, Box<TypedExpr<'i>>),
     BinOp(BinOp, Box<TypedExpr<'i>>, Box<TypedExpr<'i>>),

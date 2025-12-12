@@ -2,7 +2,7 @@ use std::fmt::Display;
 
 use crate::{
     ast::{BinOp, Ident, Literal, NodeSignature, SpannedIdent, UnOp, Var},
-    tast::{Function, TypedEquation, TypedExpr, TypedExprVariant, TypedFile, TypedNode},
+    tast::{TypedEquation, TypedExpr, TypedExprVariant, TypedFile, TypedNode},
 };
 
 impl Display for Ident {
@@ -23,16 +23,6 @@ impl Display for Literal {
             Self::LitBool(val) => write!(f, "{val}"),
             Self::LitFloat(val) => write!(f, "{val}"),
             Self::LitInt(val) => write!(f, "{val}"),
-        }
-    }
-}
-
-impl Display for Function<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::CastFloatToInt => write!(f, "{}", Self::INT_OF_REAL),
-            Self::CastIntToFloat => write!(f, "{}", Self::REAL_OF_INT),
-            Self::Node { call, .. } => Display::fmt(call, f),
         }
     }
 }
@@ -76,11 +66,16 @@ impl Display for TypedExprVariant<'_> {
             Self::IfThenElse(cond, if_true, if_false) => {
                 write!(f, "if {cond} then {if_true} else {if_false}")
             }
-            Self::FunApp(app, args) => {
-                write!(f, "{app}(")?;
-                for arg in args {
-                    write!(f, "{arg}")?;
-                }
+            Self::NodeApp(name, args) | Self::BuiltinCall(name, _, args) => {
+                write!(f, "{name}(")?;
+                write!(
+                    f,
+                    "{}",
+                    DisplayList {
+                        values: args,
+                        sep: ",",
+                    }
+                )?;
                 write!(f, ")")
             }
             Self::UnOp(op, expr) => {
