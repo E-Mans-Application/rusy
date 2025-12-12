@@ -62,7 +62,7 @@ param_list = _{ params ~ (SEMICOL ~ params)* }
 
 literal =  { LIT_TRUE | LIT_FALSE | float | int }
 un_op   = _{ UMINUS | NOT | PRE }
-bin_op  = _{ ARROW | IMPL | PLUS | MINUS | MUL | DIV | GT | GE | LT | LE | EQUAL | NEQ | AND | OR | MOD | FBY }
+bin_op  = _{ ARROW | IMPL | PLUS | MINUS | MUL | DIV | NEQ | GE | GT | LE | LT | EQUAL | AND | OR | MOD | FBY }
 
 expr_list    = { expr ~ (COMMA ~ expr)* }
 fun_call     = { ident ~ LPAREN ~ expr_list? ~ RPAREN }
@@ -82,7 +82,7 @@ pattern = { ident | (LPAREN ~ (ident ~ COMMA)+ ~ ident ~ RPAREN) }
 
 input_args  = { param_list? }
 output_args = { param_list }
-local_vars  = { (VAR ~ param_list ~ SEMICOL)? }
+local_vars  = { (VAR ~ output_args ~ SEMICOL)? }
 node_body   = { eq* }
 
 node = {

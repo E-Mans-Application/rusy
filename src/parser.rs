@@ -220,7 +220,7 @@ impl<'i> Parse<'i> for Node<'i> {
                 vec![]
             } else {
                 match_inner!(local_vars = [Rule::VAR, _ as local_vars] => {{
-                    Var::parse_param_list(Pairs::single(local_vars))?
+                    Var::parse_param_list(local_vars.into_inner())?
                 }})
             };
 
