@@ -5,7 +5,8 @@ use pest::Span;
 
 use crate::{
     ast::{BinOp, Ident, Literal, NodeSignature, SpannedIdent, UnOp, Var, VarType},
-    error::{Error, Result}, pretty::DisplayList,
+    error::{Error, Result},
+    pretty::DisplayList,
 };
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -82,7 +83,14 @@ impl Display for ExprType {
         match self {
             Self::Base(var) => write!(f, "{var}"),
             Self::Tuple(types) => {
-                write!(f, "({})",  DisplayList { values: types, sep: "*" })?;             
+                write!(
+                    f,
+                    "({})",
+                    DisplayList {
+                        values: types,
+                        sep: "*"
+                    }
+                )?;
                 write!(f, ")")?;
                 Ok(())
             }
@@ -103,6 +111,10 @@ pub enum Function<'i> {
 impl Function<'_> {
     pub const INT_OF_REAL: &'static str = "int_of_real";
     pub const REAL_OF_INT: &'static str = "real_of_int";
+
+    pub fn is_builtin(name: &str) -> bool {
+        name == Self::INT_OF_REAL || name == Self::REAL_OF_INT
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

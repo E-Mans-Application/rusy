@@ -1,4 +1,5 @@
 use pest::Span;
+use quote::ToTokens;
 
 use crate::{
     ast::{
@@ -25,6 +26,14 @@ impl<'i> FileEnv<'i> {
 
     pub fn add_node(mut self, node: &TypedNode<'i>) -> Result<Self> {
         let sig = node.signature();
+
+        if Function::is_builtin(sig.name()) {
+            return Err(Error::new(
+                format!("redeclaration of builtin function {}", node.name()),
+                sig.span(),
+            ));
+        }
+
         self.nodes
             .insert(node.name().clone(), sig.clone(), |previous| {
                 Error::new(
@@ -532,15 +541,19 @@ fn type_check_args(span: Span<'_>, expected: &[VarType], actual: &[TypedExpr<'_>
 fn test_type() {
     let t = File::parse_str(
         "
-    node t(x, zy: int) returns (y: int); let
-  y = 0 -> pre(0 -> pre if x > 0 then y else y-1);
+ node check (a: int) returns (x: int);
+let
+  x = 0 fby a fby x;
 tel",
     )
     .unwrap()
     .typed()
     .unwrap()
-    .validate().unwrap().rewrite();
+    .validate()
+    .unwrap()
+    .schedule()
+    .unwrap()
+    .compile();
 
     println!("{t}");
- 
 }

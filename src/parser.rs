@@ -21,7 +21,7 @@ struct RusyParser;
 lazy_static! {
     static ref PRATT_PARSER: PrattParser<Rule> = {
         PrattParser::new()
-            .op(Op::infix(Rule::ARROW, Assoc::Right))
+            .op(Op::infix(Rule::ARROW, Assoc::Right) | Op::infix(Rule::FBY, Assoc::Right))
             .op(Op::infix(Rule::IMPL, Assoc::Left))
             .op(Op::infix(Rule::OR, Assoc::Left))
             .op(Op::infix(Rule::AND, Assoc::Left))
@@ -227,7 +227,7 @@ impl<'i> Parse<'i> for Node<'i> {
             let signature = NodeSignature::new(name, input_args, output_args);
             let body = Equation::parse_list(body.into_inner())?;
 
-            Ok(Self::new(signature,local_vars, body))
+            Ok(Self::new(signature, local_vars, body))
         })
     }
 }
