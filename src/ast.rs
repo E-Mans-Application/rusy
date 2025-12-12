@@ -27,10 +27,6 @@ impl<'i> SpannedIdent<'i> {
         Self { ident, span }
     }
 
-    pub(crate) fn new_unspanned(name: Ident) -> Self {
-        Self::new(name, Span::new("", 0, 0).unwrap())
-    }
-
     pub fn span(&self) -> Span<'i> {
         self.span
     }
@@ -156,10 +152,6 @@ pub struct Var<'i> {
 impl<'i> Var<'i> {
     pub fn new(name: SpannedIdent<'i>, typ: VarType) -> Self {
         Self { name, typ }
-    }
-
-    pub(crate) fn new_unspanned(name: Ident, typ: VarType) -> Self {
-        Self::new(SpannedIdent::new_unspanned(name), typ)
     }
 
     pub fn spanned_name(&self) -> &SpannedIdent<'i> {

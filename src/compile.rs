@@ -474,6 +474,7 @@ pub fn generate_main(main_node: &NodeSignature<'_>) -> TokenStream {
             aux_buf: [u8; 32],
         }
 
+        #[allow(unused)]
         impl InputStream {
             pub fn new() -> Self {
                 Self {

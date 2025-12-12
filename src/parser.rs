@@ -352,7 +352,9 @@ mod tests {
     use pest::Span;
 
     use crate::{
-        ast::{BinOp, Equation, Expr, ExprVariant, FileAst, Ident, Literal, Node, SpannedIdent, UnOp},
+        ast::{
+            BinOp, Equation, Expr, ExprVariant, FileAst, Ident, Literal, Node, SpannedIdent, UnOp,
+        },
         parser::Parse,
     };
 

@@ -108,11 +108,13 @@ impl Display for ExprType {
 
 pub type BuiltinBody = for<'i> fn(&[TokenStream]) -> TokenStream;
 
-#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+#[derive(Clone, Debug)]
+#[derive_where(Hash, PartialEq, Eq)]
 pub struct BuiltinFunction {
     name: Ident,
     input_types: Arc<[VarType]>,
     output_type: ExprType,
+    #[derive_where(skip)]
     body: BuiltinBody,
 }
 
@@ -188,12 +190,17 @@ impl<'i> Function<'i> {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
+#[derive_where(PartialEq)]
 pub enum TypedExprVariant<'i> {
     Lit(Literal),
     Ident(SpannedIdent<'i>),
     NodeApp(SpannedIdent<'i>, Vec<TypedExpr<'i>>),
-    BuiltinCall(SpannedIdent<'i>, BuiltinBody, Vec<TypedExpr<'i>>),
+    BuiltinCall(
+        SpannedIdent<'i>,
+        #[derive_where(skip)] BuiltinBody,
+        Vec<TypedExpr<'i>>,
+    ),
     IfThenElse(Box<TypedExpr<'i>>, Box<TypedExpr<'i>>, Box<TypedExpr<'i>>),
     UnOp(UnOp, Box<TypedExpr<'i>>),
     BinOp(BinOp, Box<TypedExpr<'i>>, Box<TypedExpr<'i>>),
