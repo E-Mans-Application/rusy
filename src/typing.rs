@@ -1,5 +1,4 @@
 use pest::Span;
-use quote::ToTokens;
 
 use crate::{
     ast::{
@@ -7,7 +6,6 @@ use crate::{
         SpannedIdent, UnOp, Var, VarType,
     },
     error::{Error, Result},
-    parser::Parse,
     tast::{ExprType, Function, TypedEquation, TypedExpr, TypedExprVariant, TypedFile, TypedNode},
     utils::EnvHashMap,
 };
@@ -535,25 +533,4 @@ fn type_check_args(span: Span<'_>, expected: &[VarType], actual: &[TypedExpr<'_>
             Ok(())
         }
     }
-}
-
-#[test]
-fn test_type() {
-    let t = File::parse_str(
-        "
- node check (a: int) returns (x: int);
-let
-  x = 0 fby a fby x;
-tel",
-    )
-    .unwrap()
-    .typed()
-    .unwrap()
-    .validate()
-    .unwrap()
-    .schedule()
-    .unwrap()
-    .compile();
-
-    println!("{t}");
 }

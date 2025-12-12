@@ -34,6 +34,13 @@ impl ExprType {
     pub fn is_tuple(&self) -> bool {
         matches!(self, Self::Tuple(_))
     }
+
+    pub fn tuple_len(&self) -> usize {
+        match self {
+            Self::Tuple(tuple) => tuple.len(),
+            _ => 1,
+        }
+    }
 }
 
 impl From<VarType> for ExprType {

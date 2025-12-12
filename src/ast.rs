@@ -1,10 +1,23 @@
-use std::{fmt::Display, ops::Add, sync::Arc};
+use std::{
+    fmt::Display,
+    sync::Arc,
+};
 
-use derive_more::AsRef;
+use derive_more::{AsRef, Deref, From, Into};
 use derive_where::derive_where;
 use pest::Span;
 
-pub type Ident = Arc<str>;
+#[derive(Clone, Debug, PartialEq, Eq, Hash, From, Into, AsRef, Deref)]
+pub struct Ident(
+    #[deref(forward)]
+    Arc<str>,
+);
+
+impl From<&str> for Ident {
+    fn from(value: &str) -> Self {
+        Self(value.into())
+    }
+}
 
 #[derive(Clone, Debug, AsRef)]
 #[derive_where(PartialEq, Eq, Hash)]

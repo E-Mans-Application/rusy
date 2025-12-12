@@ -9,6 +9,9 @@ mod typing;
 mod utils;
 mod validate;
 
+#[cfg(test)]
+mod test;
+
 fn main() {
     println!("Hello, world!");
 }
