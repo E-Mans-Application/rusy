@@ -57,9 +57,9 @@ UNLESS    = @{ "unless" ~ SEPARATOR }
 CONTINUE  = @{ "continue" ~ SEPARATOR }
 
 node_kw     = _{ LET | TEL | NODE | RETURNS | VAR | RESET | EVERY }
-automata_kw = _{ AUTOMATON | STATE | DO | UNTIL | UNLESS | CONTINUE }
+automata_kw = _{ AUTOMATON | STATE | DO | UNTIL | UNLESS | CONTINUE | END }
 expr_kw     = _{ IF | THEN | ELSE | CONST | WHEN | RESET | MERGE }
-keyword     = _{ node_kw | automata_kw | expr_kw | OPEN | END | bin_op | prim_typ | LIT_TRUE | LIT_FALSE }
+keyword     = _{ node_kw | automata_kw | expr_kw | OPEN | bin_op | prim_typ | LIT_TRUE | LIT_FALSE }
 
 ident = @{ !keyword ~ ASCII_ALPHA ~ (ASCII_ALPHANUMERIC | "_")* }
 
@@ -90,18 +90,23 @@ expr_simple = _{
   | ident
   | if_then_else
 }
-expr        =  { (un_op* ~ expr_simple ~ (bin_op ~ un_op* ~ expr_simple)*) }
+expr        =  { un_op* ~ expr_simple ~ (bin_op ~ un_op* ~ expr_simple)* }
 
-eq             =  { pattern ~ EQUAL ~ expr }
-reset_block    =  { RESET ~ node_body ~ EVERY ~ expr }
-node_body_item = _{ eq | reset_block }
-pattern        =  { ident | (LPAREN ~ (ident ~ COMMA)+ ~ ident ~ RPAREN) }
+automaton            = { AUTOMATON ~ (automaton_state)+ ~ END }
+automaton_state      = { STATE ~ ident ~ DO ~ node_body ~ transition_condition ~ transition_action }
+transition_condition = { (UNTIL | UNLESS) ~ expr }
+transition_action    = { (THEN | CONTINUE) ~ ident }
+
+eq          =  { pattern ~ EQUAL ~ expr }
+reset_block =  { RESET ~ node_body ~ EVERY ~ expr }
+definition  = _{ eq | reset_block | automaton }
+pattern     =  { ident | (LPAREN ~ (ident ~ COMMA)+ ~ ident ~ RPAREN) }
 
 input_args       = { (param_list ~ SEMICOL?)? }
 output_args      = { param_list ~ SEMICOL? }
 local_vars_inner = { param_list }
 local_vars       = { (VAR ~ local_vars_inner ~ SEMICOL?)? }
-node_body        = {  | node_body_item ~ (SEMICOL ~ node_body_item)* ~ SEMICOL? }
+node_body        = {  | definition ~ (SEMICOL ~ definition)* ~ SEMICOL? }
 
 node = {
     NODE ~ ident ~ LPAREN ~ input_args ~ RPAREN ~ RETURNS ~ LPAREN ~ output_args ~ RPAREN ~ SEMICOL? ~ local_vars ~ LET ~ node_body ~ TEL ~ SEMICOL?

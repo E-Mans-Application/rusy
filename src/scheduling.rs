@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use pest::Span;
 
 use crate::{
-    ast::{Ident, SpannedIdent, UnOp, Var},
+    ast::{BinOp, Ident, SpannedIdent, UnOp, Var},
     error::{Error, Result},
     tast::{TypedEquation, TypedExpr, TypedExprVariant, TypedFile, TypedNode},
 };
@@ -27,9 +27,13 @@ impl TypedExpr<'_> {
                 let acc = if_false.instant_dep(acc);
                 acc
             }
-            TypedExprVariant::BinOp(_, lhs, rhs) => {
+            TypedExprVariant::BinOp(op, lhs, rhs) => {
                 let acc = lhs.instant_dep(acc);
-                let acc = rhs.instant_dep(acc);
+                let acc = if *op == BinOp::Fby {
+                    acc
+                } else {
+                    rhs.instant_dep(acc)
+                };
                 acc
             }
             TypedExprVariant::UnOp(UnOp::Pre, _) => acc,

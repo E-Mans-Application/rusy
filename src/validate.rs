@@ -58,7 +58,7 @@ impl<'i> TypedExpr<'i> {
             TypedExprVariant::BinOp(op, lhs, rhs) => {
                 lhs.require_initialized()?;
                 match op {
-                    BinOp::Arrow => (),
+                    BinOp::Arrow | BinOp::Fby => (),
                     _ => rhs.require_initialized()?,
                 }
                 Ok(Initialization::Initialized)

@@ -4,6 +4,32 @@ use derive_more::{AsRef, Deref, From, Into};
 use derive_where::derive_where;
 use pest::Span;
 
+#[derive(Clone, Copy, Debug)]
+#[derive_where(PartialEq, Eq, Hash; T)]
+pub struct Spanned<'i, T> {
+    value: T,
+    #[derive_where(skip)]
+    span: Span<'i>,
+}
+
+impl<'i, T> Spanned<'i, T> {
+    pub fn new(value: T, span: Span<'i>) -> Self {
+        Self { value, span }
+    }
+
+    pub fn value(&self) -> &T {
+        &self.value
+    }
+
+    pub fn into_value(self) -> T {
+        self.value
+    }
+
+    pub fn span(&self) -> Span<'i> {
+        self.span
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash, From, Into, AsRef, Deref)]
 pub struct Ident(#[deref(forward)] Arc<str>);
 
@@ -13,26 +39,11 @@ impl From<&str> for Ident {
     }
 }
 
-#[derive(Clone, Debug, AsRef)]
-#[derive_where(PartialEq, Eq, Hash)]
-pub struct SpannedIdent<'i> {
-    #[as_ref]
-    ident: Ident,
-    #[derive_where(skip)]
-    span: Span<'i>,
-}
+pub type SpannedIdent<'i> = Spanned<'i, Ident>;
 
 impl<'i> SpannedIdent<'i> {
-    pub fn new(ident: Ident, span: Span<'i>) -> Self {
-        Self { ident, span }
-    }
-
-    pub fn span(&self) -> Span<'i> {
-        self.span
-    }
-
     pub fn ident(&self) -> &Ident {
-        self.as_ref()
+        self.value()
     }
 }
 
@@ -52,6 +63,8 @@ pub enum BinOp {
     Or,
     Mod,
     Arrow,
+    Impl,
+    Fby,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -84,16 +97,16 @@ pub enum ExprVariant<'i> {
     Ident(SpannedIdent<'i>),
     FunApp(SpannedIdent<'i>, Vec<Expr<'i>>),
     IfThenElse(Box<Expr<'i>>, Box<Expr<'i>>, Box<Expr<'i>>),
-    UnOp(UnOp, Box<Expr<'i>>),
-    BinOp(BinOp, Box<Expr<'i>>, Box<Expr<'i>>),
+    UnOp(Spanned<'i, UnOp>, Box<Expr<'i>>),
+    BinOp(Spanned<'i, BinOp>, Box<Expr<'i>>, Box<Expr<'i>>),
     Tuple(Vec<Expr<'i>>),
 }
 
 impl<'i> ExprVariant<'i> {
-    pub fn un_op(op: UnOp, expr: Expr<'i>) -> Self {
+    pub fn un_op(op: Spanned<'i, UnOp>, expr: Expr<'i>) -> Self {
         Self::UnOp(op, Box::new(expr))
     }
-    pub fn bin_op(op: BinOp, lhs: Expr<'i>, rhs: Expr<'i>) -> Self {
+    pub fn bin_op(op: Spanned<'i, BinOp>, lhs: Expr<'i>, rhs: Expr<'i>) -> Self {
         Self::BinOp(op, Box::new(lhs), Box::new(rhs))
     }
     pub fn if_then_else(cond: Expr<'i>, if_true: Expr<'i>, if_false: Expr<'i>) -> Self {
@@ -123,6 +136,13 @@ impl<'i> Expr<'i> {
 
     pub fn span(&self) -> Span<'i> {
         self.span
+    }
+
+    pub fn map<F, U>(self, f: F) -> U
+    where
+        F: FnOnce(ExprVariant<'i>, Span<'i>) -> U,
+    {
+        f(self.variant, self.span)
     }
 }
 
@@ -365,4 +385,11 @@ impl<'i> FileAst<'i> {
     {
         f(self.nodes)
     }
+}
+
+pub fn merge_spans<'i>(lhs: Span<'i>, rhs: Span<'i>) -> Option<Span<'i>> {
+    let input = lhs.get_input();
+    (input.as_ptr() == rhs.get_input().as_ptr())
+        .then(|| Span::new(input, lhs.start(), rhs.end()))
+        .flatten()
 }

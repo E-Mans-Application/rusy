@@ -94,38 +94,3 @@ where
         (0, upper)
     }
 }
-
-pub struct TryFlatten<I, U> {
-    inner: I,
-    current: Option<U>,
-}
-
-impl<I, U> TryFlatten<I, U> {
-    pub fn new(iter: I) -> Self {
-        Self {
-            inner: iter,
-            current: None,
-        }
-    }
-}
-impl<I, U, T, E> Iterator for TryFlatten<I, U>
-where
-    I: Iterator<Item = Result<U, E>>,
-    U: Iterator<Item = T>,
-{
-    type Item = Result<T, E>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        loop {
-            if let Some(iter) = &mut self.current {
-                if let Some(itm) = iter.next() {
-                    return Some(Ok(itm));
-                }
-            }
-            match self.inner.next()? {
-                Ok(it) => self.current = Some(it),
-                Err(err) => return Some(Err(err)),
-            }
-        }
-    }
-}

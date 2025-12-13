@@ -80,6 +80,8 @@ impl ToTokens for BinOp {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         match self {
             Self::Arrow => unreachable!(),
+            Self::Fby => unreachable!(),
+            Self::Impl => unreachable!(),
             Self::And => tokens.extend(quote! { && }),
             Self::Or => tokens.extend(quote! { || }),
             Self::Eq => tokens.extend(quote! { == }),
@@ -309,7 +311,11 @@ impl<'i> TypedExpr<'i> {
             TypedExprVariant::BinOp(op, lhs, rhs) => {
                 let (state, lhs_tokens) = lhs.compile(state);
                 let (state, rhs_tokens) = rhs.compile(state);
-                (state, quote! { (#lhs_tokens #op #rhs_tokens) })
+                if *op == BinOp::Impl {
+                    (state, quote! { (!#lhs_tokens || #rhs_tokens) })
+                } else {
+                    (state, quote! { (#lhs_tokens #op #rhs_tokens) })
+                }
             }
             TypedExprVariant::Tuple(tuple) => {
                 let (state, tokens) =

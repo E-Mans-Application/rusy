@@ -138,12 +138,10 @@ impl Literal {
 }
 
 impl<'i> Expr<'i> {
-    pub fn typed(&self, env: &NodeEnv<'_, 'i>) -> Result<TypedExpr<'i>> {
-        let variant = self.variant();
-        let span = self.span();
-        match variant {
+    pub fn typed(self, env: &NodeEnv<'_, 'i>) -> Result<TypedExpr<'i>> {
+        self.map(|variant, span| match variant {
             ExprVariant::Lit(lit) => Ok(TypedExpr::new(
-                TypedExprVariant::Lit(*lit),
+                TypedExprVariant::Lit(lit),
                 lit.as_type().into(),
                 span,
             )),
@@ -156,7 +154,7 @@ impl<'i> Expr<'i> {
                 ))
             }
             ExprVariant::FunApp(name, args) => {
-                let function: &Function<'_> = env.find_app(name)?;
+                let function = env.find_app(&name)?;
 
                 let typed_args = args
                     .into_iter()
@@ -178,12 +176,12 @@ impl<'i> Expr<'i> {
 
                 match function {
                     Function::Builtin(builtin) => Ok(TypedExpr::new(
-                        TypedExprVariant::BuiltinCall(name.clone(), builtin.body(), typed_args),
+                        TypedExprVariant::BuiltinCall(name, builtin.body(), typed_args),
                         builtin.output_type().clone(),
                         span,
                     )),
                     Function::Node(node) => Ok(TypedExpr::new(
-                        TypedExprVariant::NodeApp(name.clone(), typed_args),
+                        TypedExprVariant::NodeApp(name, typed_args),
                         node.output_types().into(),
                         span,
                     )),
@@ -215,15 +213,17 @@ impl<'i> Expr<'i> {
             }
             ExprVariant::UnOp(op, expr) => {
                 let typed_expr = expr.typed(env)?;
-                op.apply(typed_expr, span)
-                    .map_err(|err| err.hint("operand to this operator is incorrect", span))
+                op.value()
+                    .apply(typed_expr, span)
+                    .map_err(|err| err.hint("operand to this operator is incorrect", op.span()))
             }
             ExprVariant::BinOp(op, lhs, rhs) => {
                 let typed_lhs = lhs.typed(env)?;
                 let typed_rhs = rhs.typed(env)?;
 
-                op.apply(typed_lhs, typed_rhs, span)
-                    .map_err(|err| err.hint("operands to this operator are incorrect", span))
+                op.value()
+                    .apply(typed_lhs, typed_rhs, span)
+                    .map_err(|err| err.hint("operands to this operator are incorrect", op.span()))
             }
             ExprVariant::Tuple(exprs) => {
                 let typed_exprs = exprs
@@ -238,7 +238,7 @@ impl<'i> Expr<'i> {
                     span,
                 ))
             }
-        }
+        })
     }
 }
 
@@ -288,7 +288,7 @@ impl BinOp {
         span: Span<'i>,
     ) -> Result<TypedExpr<'i>> {
         let output_type = match self {
-            Self::And | Self::Or => {
+            Self::And | Self::Or | Self::Impl => {
                 lhs.check_type(&VarType::Bool.into())?;
                 rhs.check_type(&VarType::Bool.into())?;
                 VarType::Bool.into()
@@ -332,7 +332,7 @@ impl BinOp {
                     ));
                 }
             }
-            Self::Arrow => {
+            Self::Arrow | Self::Fby => {
                 rhs.check_type(lhs.typ())?;
                 lhs.typ().clone()
             }

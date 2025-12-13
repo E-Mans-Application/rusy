@@ -88,7 +88,7 @@ fn main() {
         }
     }));
 
-    let scheduled_ast = fallible!((|| typed_ast.validate()?.schedule())());
+    let scheduled_ast = fallible!((|| typed_ast.validate()?.schedule())()).rewrite();
     if cli.verbose && !cli.type_only {
         eprintln!("--Typed AST:--");
         eprint!("{scheduled_ast}");

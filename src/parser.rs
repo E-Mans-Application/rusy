@@ -1,6 +1,6 @@
 use lazy_static::lazy_static;
 use pest::{
-    Parser, Span,
+    Parser,
     iterators::{Pair, Pairs},
     pratt_parser::{Assoc, Op, PrattParser},
 };
@@ -9,7 +9,7 @@ use pest_derive::Parser;
 use crate::{
     ast::{
         BinOp, Equation, Expr, ExprVariant, FileAst, Ident, Literal, Node, NodeItem, NodeSignature,
-        ResetBlock, SpannedIdent, UnOp, Var, VarType,
+        ResetBlock, Spanned, SpannedIdent, UnOp, Var, VarType, merge_spans,
     },
     error::{Error, Result},
 };
@@ -135,58 +135,51 @@ impl<'i> Parse<'i> for Expr<'i> {
                 Ok(Self::new(variant, span))
             })
             .map_infix(|lhs, op, rhs| {
-                fn aux<'i>(lhs: Expr<'i>, op: Rule, span: Span<'i>, rhs: Expr<'i>) -> Expr<'i> {
-                    let op = match op {
-                        Rule::PLUS => BinOp::Plus,
-                        Rule::MINUS => BinOp::Minus,
-                        Rule::MUL => BinOp::Mul,
-                        Rule::DIV => BinOp::Div,
-                        Rule::GT => BinOp::Gt,
-                        Rule::GE => BinOp::Ge,
-                        Rule::LT => BinOp::Lt,
-                        Rule::LE => BinOp::Le,
-                        Rule::EQUAL => BinOp::Eq,
-                        Rule::NEQ => BinOp::Neq,
-                        Rule::AND => BinOp::And,
-                        Rule::OR => BinOp::Or,
-                        Rule::MOD => BinOp::Mod,
-                        Rule::ARROW => BinOp::Arrow,
-                        Rule::IMPL => {
-                            let lhs_span = lhs.span();
-                            return aux(
-                                Expr::new(ExprVariant::un_op(UnOp::Not, lhs), lhs_span),
-                                Rule::OR,
-                                span,
-                                rhs,
-                            );
-                        }
-                        Rule::FBY => {
-                            let rhs_span = rhs.span();
-                            return aux(
-                                lhs,
-                                Rule::ARROW,
-                                span,
-                                Expr::new(ExprVariant::un_op(UnOp::Pre, rhs), rhs_span),
-                            );
-                        }
-                        rule => unreachable!("rule {rule:?} should not appar here"),
-                    };
+                let (lhs, rhs) = (lhs?, rhs?);
+                let op_span = op.as_span();
+                let op = match op.as_rule() {
+                    Rule::PLUS => BinOp::Plus,
+                    Rule::MINUS => BinOp::Minus,
+                    Rule::MUL => BinOp::Mul,
+                    Rule::DIV => BinOp::Div,
+                    Rule::GT => BinOp::Gt,
+                    Rule::GE => BinOp::Ge,
+                    Rule::LT => BinOp::Lt,
+                    Rule::LE => BinOp::Le,
+                    Rule::EQUAL => BinOp::Eq,
+                    Rule::NEQ => BinOp::Neq,
+                    Rule::AND => BinOp::And,
+                    Rule::OR => BinOp::Or,
+                    Rule::MOD => BinOp::Mod,
+                    Rule::ARROW => BinOp::Arrow,
+                    Rule::IMPL => BinOp::Impl,
+                    Rule::FBY => BinOp::Fby,
+                    rule => unreachable!("rule {rule:?} should not appar here"),
+                };
 
-                    Expr::new(ExprVariant::bin_op(op, lhs, rhs), span)
-                }
+                let full_span = merge_spans(lhs.span(), rhs.span()).unwrap_or(op_span);
 
-                Ok(aux(lhs?, op.as_rule(), op.as_span(), rhs?))
+                Ok(Expr::new(
+                    ExprVariant::bin_op(Spanned::new(op, op_span), lhs, rhs),
+                    full_span,
+                ))
             })
             .map_prefix(|op, e| {
-                let span = op.as_span();
+                let e = e?;
+
+                let op_span = op.as_span();
                 let op = match op.as_rule() {
                     Rule::UMINUS => UnOp::Minus,
                     Rule::NOT => UnOp::Not,
                     Rule::PRE => UnOp::Pre,
                     rule => unreachable!("rule {rule:?} should not appear here"),
                 };
+                let full_span = merge_spans(op_span, e.span()).unwrap_or(op_span);
 
-                Ok(Self::new(ExprVariant::un_op(op, e?), span))
+                Ok(Self::new(
+                    ExprVariant::un_op(Spanned::new(op, op_span), e),
+                    full_span,
+                ))
             })
             .parse(input.into_inner())
     }
@@ -216,7 +209,7 @@ impl<'i> Parse<'i> for ResetBlock<'i> {
 }
 
 impl<'i> Parse<'i> for NodeItem<'i> {
-    const RULE: Rule = Rule::node_body_item;
+    const RULE: Rule = Rule::definition;
 
     fn parse(input: Pair<'i, Rule>) -> Result<Self> {
         match input.as_rule() {
@@ -375,7 +368,8 @@ mod tests {
 
     use crate::{
         ast::{
-            BinOp, Equation, Expr, ExprVariant, FileAst, Ident, Literal, Node, SpannedIdent, UnOp,
+            BinOp, Equation, Expr, ExprVariant, FileAst, Ident, Literal, Node, Spanned,
+            SpannedIdent, UnOp,
         },
         parser::Parse,
     };
@@ -384,8 +378,8 @@ mod tests {
         Span::new("", 0, 0).unwrap()
     }
 
-    fn spanned(name: impl Into<Ident>) -> SpannedIdent<'static> {
-        SpannedIdent::new(name.into(), make_span())
+    fn spanned<T>(value: impl Into<T>) -> Spanned<'static, T> {
+        Spanned::new(value.into(), make_span())
     }
 
     fn make_ident_expr(ident: impl Into<Ident>) -> ExprVariant<'static> {
@@ -402,9 +396,9 @@ mod tests {
         assert_eq!(
             expr,
             make_expr(ExprVariant::BinOp(
-                BinOp::Plus,
+                spanned(BinOp::Plus),
                 Box::new(make_expr(ExprVariant::UnOp(
-                    UnOp::Pre,
+                    spanned(UnOp::Pre),
                     Box::new(make_expr(make_ident_expr("x")))
                 ))),
                 Box::new(make_expr(ExprVariant::Lit(Literal::LitInt(1))))
@@ -420,7 +414,7 @@ mod tests {
             Equation::new(
                 vec![SpannedIdent::new("x".into(), make_span())],
                 make_expr(ExprVariant::BinOp(
-                    BinOp::Plus,
+                    spanned(BinOp::Plus),
                     Box::new(make_expr(make_ident_expr("y"))),
                     Box::new(make_expr(make_ident_expr("z")))
                 )),

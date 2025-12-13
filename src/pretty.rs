@@ -54,6 +54,8 @@ impl Display for BinOp {
             Self::Neq => write!(f, "<>"),
             Self::Or => write!(f, "||"),
             Self::Plus => write!(f, "+"),
+            Self::Impl => write!(f, "=>"),
+            Self::Fby => write!(f, " fby "),
         }
     }
 }
