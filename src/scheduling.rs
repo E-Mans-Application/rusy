@@ -70,7 +70,12 @@ impl<'i> Scheduler<'i> {
     pub fn new(equations: Vec<TypedEquation<'i>>, input_vars: &[Var<'i>], span: Span<'i>) -> Self {
         let mut graph = Vec::with_capacity(equations.len());
         for eq in equations {
-            let mut dependency = eq.expr().instant_dep(HashSet::new());
+            let dependency = eq.expr().instant_dep(HashSet::new());
+            let mut dependency = eq
+                .reset_every()
+                .iter()
+                .fold(dependency, |dependency, expr| expr.instant_dep(dependency));
+
             for input_var in input_vars {
                 dependency.remove(input_var.name());
             }
@@ -115,13 +120,23 @@ impl<'i> Iterator for Scheduler<'i> {
         } else {
             let err = Error::new("causality constraint violation", self.span);
             let err = self.graph.iter().fold(err, |err, (eq, dep)| {
-                let dep = dep.iter().map(|d| &**d).collect::<Vec<_>>().join(", ");
-                err.hint(
+                let dep_str = dep.iter().map(|d| &**d).collect::<Vec<_>>().join(", ");
+                let err = err.hint(
                     format!(
-                        "this equation could not be scheduled because it still depends on {dep}"
+                        "this equation could not be scheduled because it still depends on {dep_str}"
                     ),
                     eq.span(),
-                )
+                );
+                eq.reset_every().iter().fold(err, |err, expr| {
+                    if let Some(_) = expr.instant_dep(HashSet::new()).intersection(dep).next() {
+                        err.hint(
+                            "causality violation may come from this reset condition",
+                            expr.span(),
+                        )
+                    } else {
+                        err
+                    }
+                })
             });
 
             self.graph.clear();

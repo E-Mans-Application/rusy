@@ -132,6 +132,7 @@ impl StateField {
 pub struct NodeState {
     fields: Vec<StateField>,
     stmts: TokenStream,
+    init: usize,
 }
 
 impl NodeState {
@@ -139,6 +140,7 @@ impl NodeState {
         Self {
             fields: vec![],
             stmts: TokenStream::new(),
+            init: 0,
         }
     }
 
@@ -191,12 +193,58 @@ impl NodeState {
         (self, id_tokens)
     }
 
-    pub fn fields(&self) -> &[StateField] {
-        &self.fields
+    fn fields(&self) -> &[StateField] {
+        &self.fields[self.init..]
     }
 
     pub fn eventual_stmts(&self) -> &TokenStream {
         &self.stmts
+    }
+
+    pub fn substate<F, U>(self, f: F) -> (Self, U)
+    where
+        F: FnOnce(Self) -> (Self, U),
+    {
+        let num_fields = self.fields.len();
+        let substate = Self {
+            fields: self.fields,
+            stmts: TokenStream::new(),
+            init: num_fields,
+        };
+        let (substate, result) = f(substate);
+
+        let mut stmts = self.stmts;
+        stmts.extend(substate.stmts);
+        (
+            Self {
+                fields: substate.fields,
+                stmts,
+                init: self.init,
+            },
+            result,
+        )
+    }
+
+    pub fn field_exprs(&self) -> Vec<TokenStream> {
+        self.fields()
+            .iter()
+            .map(|StateField { name, typ, .. }| quote! { #name: #typ })
+            .collect()
+    }
+
+    pub fn init_exprs(&self) -> Vec<TokenStream> {
+        self.fields()
+            .iter()
+            .map(|StateField { name, init, .. }| quote! { #name: #init })
+            .collect()
+    }
+
+    pub fn reset_exprs(&self) -> TokenStream {
+        self.fields()
+            .iter()
+            .fold(TokenStream::new(), |accum, StateField { reset, .. }| {
+                quote! { #accum #reset }
+            })
     }
 }
 
@@ -213,7 +261,7 @@ impl<'i> TypedExpr<'i> {
                 let (state, rhs_tokens) = rhs.compile(state);
                 (
                     state,
-                    quote! { if std::mem::replace(&mut #guard, false) { #lhs_tokens } else { #rhs_tokens} },
+                    quote! { if core::mem::replace(&mut #guard, false) { #lhs_tokens } else { #rhs_tokens} },
                 )
             }
             TypedExprVariant::UnOp(UnOp::Pre, expr) => {
@@ -329,18 +377,30 @@ impl<'i> TypedNode<'i> {
         let (state, body) = self.equations().iter().fold(
             (NodeState::new(), TokenStream::new()),
             |(state, mut tokens), equation| {
-                let (state, eq_tokens) = equation.compile(state);
-                tokens.extend(eq_tokens);
-                (state, tokens)
+                state.substate(|state| {
+                    let (state, eq_tokens) = equation.compile(state);
+                    tokens.extend(eq_tokens);
+
+                    if !equation.reset_every().is_empty() {
+                        let reset_exprs = state.reset_exprs();
+                        let (state, guard) = equation.reset_every().iter().fold(
+                            (state, vec![]),
+                            |(state, mut tokens), expr| {
+                                let (state, expr_tokens) = expr.compile(state);
+                                tokens.push(expr_tokens);
+                                (state, tokens)
+                            },
+                        );
+
+                        (state, quote! { if #(#guard)||* { #reset_exprs } #tokens })
+                    } else {
+                        (state, tokens)
+                    }
+                })
             },
         );
 
         let ident = self.signature().compiled_name();
-        let fields = state
-            .fields()
-            .iter()
-            .map(|StateField { name, typ, .. }| quote! { #name: #typ })
-            .collect::<Vec<_>>();
 
         let input_args = self.input_args();
 
@@ -360,19 +420,9 @@ impl<'i> TypedNode<'i> {
             })
             .collect::<Vec<_>>();
 
-        let init_exprs = state
-            .fields()
-            .iter()
-            .map(|StateField { name, init, .. }| quote! { #name: #init })
-            .collect::<Vec<_>>();
-
-        let reset_exprs =
-            state
-                .fields()
-                .iter()
-                .fold(TokenStream::new(), |accum, StateField { reset, .. }| {
-                    quote! { #accum #reset }
-                });
+        let fields = state.field_exprs();
+        let init_exprs = state.init_exprs();
+        let reset_exprs = state.reset_exprs();
 
         quote! {
             #[allow(non_camel_case_types)]

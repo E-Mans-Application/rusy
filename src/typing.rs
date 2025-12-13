@@ -2,8 +2,8 @@ use pest::Span;
 
 use crate::{
     ast::{
-        BinOp, Equation, Expr, ExprVariant, FileAst, Ident, Literal, Node, NodeItem, SpannedIdent,
-        UnOp, Var, VarType,
+        BinOp, Equation, Expr, ExprVariant, FileAst, Ident, Literal, Node, NodeItem, ResetBlock,
+        SpannedIdent, UnOp, Var, VarType,
     },
     builtins,
     error::{Error, Result},
@@ -373,31 +373,48 @@ impl<'i> Equation<'i> {
                 err.hint("type mismatch for value assigned to this pattern", span)
             })?;
 
-            Ok(TypedEquation::new(lvalues, typed_expr, span))
+            Ok(TypedEquation::new(lvalues, typed_expr, vec![], span))
         })
     }
 }
 
-impl<'i> NodeItem<'i> {
-    pub fn typed(self, env: &NodeEnv<'_, 'i>) -> Result<TypedEquation<'i>> {
-        match self {
-            Self::Equation(eq) => eq.typed(env),
-            Self::ResetBlock(block) => Err(Error::new(
-                "reset blocks are not supported yet (parse OK)",
-                block.span(),
-            )),
-        }
+impl<'i> ResetBlock<'i> {
+    pub fn typed(self, env: &NodeEnv<'_, 'i>) -> Result<Vec<TypedEquation<'i>>> {
+        self.map(|body, every, _span| {
+            let typed_every = every.typed(env)?;
+            typed_every.check_type(&VarType::Bool.into())?;
+
+            Ok(typed_node_body(body, env)?
+                .into_iter()
+                .map(|itm| itm.reset_on(typed_every.clone()))
+                .collect())
+        })
     }
+}
+
+fn typed_node_body<'i>(
+    items: Vec<NodeItem<'i>>,
+    env: &NodeEnv<'_, 'i>,
+) -> Result<Vec<TypedEquation<'i>>> {
+    items
+        .into_iter()
+        .try_fold(vec![], |mut acc, item| match item {
+            NodeItem::Equation(equation) => {
+                acc.push(equation.typed(env)?);
+                Ok(acc)
+            }
+            NodeItem::ResetBlock(block) => {
+                acc.append(&mut block.typed(env)?);
+                Ok(acc)
+            }
+        })
 }
 
 impl<'i> Node<'i> {
     pub fn typed(self, env: &FileEnv<'i>) -> Result<TypedNode<'i>> {
         let env = NodeEnv::new(env, &self)?;
         self.map(|signature, local_vars, equations| {
-            let typed_equations = equations
-                .into_iter()
-                .map(|eq| eq.typed(&env))
-                .collect::<Result<Vec<_>>>()?;
+            let typed_equations = typed_node_body(equations, &env)?;
 
             let assigned =
                 typed_equations

@@ -73,7 +73,7 @@ LIT_FALSE = ${ "false" ~ SEPARATOR }
 typ        =  { prim_typ }
 ident_list =  { ident ~ (COMMA ~ ident)* }
 params     =  { ident_list ~ COLON ~ typ }
-param_list = _{ params ~ (SEMICOL ~ params)* ~ SEMICOL? }
+param_list = _{ params ~ (SEMICOL ~ params)* }
 
 literal =  { LIT_TRUE | LIT_FALSE | float | int }
 un_op   = _{ UMINUS | NOT | PRE }
@@ -97,10 +97,10 @@ reset_block    =  { RESET ~ node_body ~ EVERY ~ expr }
 node_body_item = _{ eq | reset_block }
 pattern        =  { ident | (LPAREN ~ (ident ~ COMMA)+ ~ ident ~ RPAREN) }
 
-input_args       = { param_list? }
-output_args      = { param_list }
+input_args       = { (param_list ~ SEMICOL?)? }
+output_args      = { param_list ~ SEMICOL? }
 local_vars_inner = { param_list }
-local_vars       = { (VAR ~ local_vars_inner ~ SEMICOL)? }
+local_vars       = { (VAR ~ local_vars_inner ~ SEMICOL?)? }
 node_body        = {  | node_body_item ~ (SEMICOL ~ node_body_item)* ~ SEMICOL? }
 
 node = {

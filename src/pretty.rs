@@ -104,6 +104,10 @@ impl Display for TypedExpr<'_> {
 
 impl Display for TypedEquation<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if !self.reset_every().is_empty() {
+            writeln!(f, "reset")?;
+            write!(f, "\t")?;
+        }
         if self.lvalues().len() > 1 {
             write!(f, "(")?;
         }
@@ -118,7 +122,18 @@ impl Display for TypedEquation<'_> {
         if self.lvalues().len() > 1 {
             write!(f, ")")?;
         }
-        write!(f, " = {}", self.expr())
+        writeln!(f, " = {};", self.expr())?;
+        if !self.reset_every().is_empty() {
+            writeln!(
+                f,
+                "every {};",
+                DisplayList {
+                    values: self.reset_every(),
+                    sep: " or "
+                }
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -161,7 +176,7 @@ impl Display for TypedNode<'_> {
         }
         writeln!(f, "let")?;
         for eq in self.equations() {
-            writeln!(f, "{eq}")?;
+            write!(f, "{eq}")?;
         }
         writeln!(f, "tel")
     }
@@ -170,7 +185,7 @@ impl Display for TypedNode<'_> {
 impl Display for TypedFile<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         for node in self.nodes() {
-            writeln!(f, "{node}\n")?;
+            write!(f, "{node}\n")?;
         }
         Ok(())
     }

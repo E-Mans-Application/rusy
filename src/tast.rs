@@ -281,15 +281,22 @@ impl<'i> TypedExpr<'i> {
 pub struct TypedEquation<'i> {
     lvalues: Vec<SpannedIdent<'i>>,
     expr: TypedExpr<'i>,
+    reset_every: Vec<TypedExpr<'i>>,
     #[derive_where(skip)]
     span: Span<'i>,
 }
 
 impl<'i> TypedEquation<'i> {
-    pub fn new(lvalues: Vec<SpannedIdent<'i>>, expr: TypedExpr<'i>, span: Span<'i>) -> Self {
+    pub fn new(
+        lvalues: Vec<SpannedIdent<'i>>,
+        expr: TypedExpr<'i>,
+        reset_every: Vec<TypedExpr<'i>>,
+        span: Span<'i>,
+    ) -> Self {
         Self {
             lvalues,
             expr,
+            reset_every,
             span,
         }
     }
@@ -302,15 +309,24 @@ impl<'i> TypedEquation<'i> {
         &self.expr
     }
 
+    pub fn reset_every(&self) -> &[TypedExpr<'i>] {
+        &self.reset_every
+    }
+
     pub fn span(&self) -> Span<'i> {
         self.span
     }
 
+    pub fn reset_on(mut self, expr: TypedExpr<'i>) -> Self {
+        self.reset_every.push(expr);
+        self
+    }
+
     pub fn map<F, U>(self, f: F) -> U
     where
-        F: FnOnce(Vec<SpannedIdent<'i>>, TypedExpr<'i>, Span<'i>) -> U,
+        F: FnOnce(Vec<SpannedIdent<'i>>, TypedExpr<'i>, Vec<TypedExpr<'i>>, Span<'i>) -> U,
     {
-        f(self.lvalues, self.expr, self.span)
+        f(self.lvalues, self.expr, self.reset_every, self.span)
     }
 }
 

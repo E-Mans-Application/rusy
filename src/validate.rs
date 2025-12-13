@@ -74,7 +74,10 @@ impl<'i> TypedExpr<'i> {
 
 impl<'i> TypedEquation<'i> {
     pub fn validate(&self) -> Result<()> {
-        self.expr().require_initialized()
+        self.expr().require_initialized()?;
+        self.reset_every()
+            .iter()
+            .try_fold((), |(), eq| eq.require_initialized())
     }
 }
 impl<'i> TypedNode<'i> {

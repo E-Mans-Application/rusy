@@ -91,8 +91,8 @@ fn main() {
     let scheduled_ast = fallible!((|| typed_ast.validate()?.schedule())());
     if cli.verbose && !cli.type_only {
         eprintln!("--Typed AST:--");
-        eprintln!("{scheduled_ast}");
-        println!("--End of AST--");
+        eprint!("{scheduled_ast}");
+        eprintln!("--End of AST--");
     }
     if cli.type_only {
         println!("{scheduled_ast}");

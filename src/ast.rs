@@ -226,6 +226,13 @@ impl<'i> ResetBlock<'i> {
     pub fn span(&self) -> Span<'i> {
         self.span
     }
+
+    pub fn map<F, U>(self, f: F) -> U
+    where
+        F: FnOnce(Vec<NodeItem<'i>>, Expr<'i>, Span<'i>) -> U,
+    {
+        f(self.body, self.every, self.span)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

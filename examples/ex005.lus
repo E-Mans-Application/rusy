@@ -1,9 +1,0 @@
-
-
-node test (x: bool;) returns (y,z:int)
-let
-reset
-(y,z) = (1,2);
-every x;
-z = 0;
-tel
