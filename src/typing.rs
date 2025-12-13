@@ -2,8 +2,8 @@ use pest::Span;
 
 use crate::{
     ast::{
-        BinOp, Equation, Expr, ExprVariant, FileAst, Ident, Literal, Node, SpannedIdent, UnOp, Var,
-        VarType,
+        BinOp, Equation, Expr, ExprVariant, FileAst, Ident, Literal, Node, NodeItem, SpannedIdent,
+        UnOp, Var, VarType,
     },
     builtins,
     error::{Error, Result},
@@ -375,6 +375,18 @@ impl<'i> Equation<'i> {
 
             Ok(TypedEquation::new(lvalues, typed_expr, span))
         })
+    }
+}
+
+impl<'i> NodeItem<'i> {
+    pub fn typed(self, env: &NodeEnv<'_, 'i>) -> Result<TypedEquation<'i>> {
+        match self {
+            Self::Equation(eq) => eq.typed(env),
+            Self::ResetBlock(block) => Err(Error::new(
+                "reset blocks are not supported yet (parse OK)",
+                block.span(),
+            )),
+        }
     }
 }
 

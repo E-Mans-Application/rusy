@@ -209,6 +209,25 @@ impl<'i> Equation<'i> {
     }
 }
 
+#[derive(Clone, Debug)]
+#[derive_where(PartialEq)]
+pub struct ResetBlock<'i> {
+    body: Vec<NodeItem<'i>>,
+    every: Expr<'i>,
+    #[derive_where(skip)]
+    span: Span<'i>,
+}
+
+impl<'i> ResetBlock<'i> {
+    pub fn new(body: Vec<NodeItem<'i>>, every: Expr<'i>, span: Span<'i>) -> Self {
+        Self { body, every, span }
+    }
+
+    pub fn span(&self) -> Span<'i> {
+        self.span
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct NodeSignature<'i> {
     name: SpannedIdent<'i>,
@@ -255,22 +274,37 @@ impl<'i> NodeSignature<'i> {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub enum NodeItem<'i> {
+    Equation(Equation<'i>),
+    ResetBlock(ResetBlock<'i>),
+}
+
+impl<'i> NodeItem<'i> {
+    pub fn span(&self) -> Span<'i> {
+        match self {
+            Self::Equation(eq) => eq.span(),
+            Self::ResetBlock(block) => block.span(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Node<'i> {
     signature: NodeSignature<'i>,
     local_vars: Vec<Var<'i>>,
-    equations: Vec<Equation<'i>>,
+    body: Vec<NodeItem<'i>>,
 }
 
 impl<'i> Node<'i> {
     pub fn new(
         signature: NodeSignature<'i>,
         local_vars: Vec<Var<'i>>,
-        equations: Vec<Equation<'i>>,
+        body: Vec<NodeItem<'i>>,
     ) -> Self {
         Self {
             signature,
             local_vars,
-            equations,
+            body,
         }
     }
 
@@ -292,15 +326,15 @@ impl<'i> Node<'i> {
         &self.local_vars
     }
 
-    pub fn equations(&self) -> &[Equation<'i>] {
-        &self.equations
+    pub fn body(&self) -> &[NodeItem<'i>] {
+        &self.body
     }
 
     pub fn map<F, U>(self, f: F) -> U
     where
-        F: FnOnce(NodeSignature<'i>, Vec<Var<'i>>, Vec<Equation<'i>>) -> U,
+        F: FnOnce(NodeSignature<'i>, Vec<Var<'i>>, Vec<NodeItem<'i>>) -> U,
     {
-        f(self.signature, self.local_vars, self.equations)
+        f(self.signature, self.local_vars, self.body)
     }
 }
 

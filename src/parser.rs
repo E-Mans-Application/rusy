@@ -8,8 +8,8 @@ use pest_derive::Parser;
 
 use crate::{
     ast::{
-        BinOp, Equation, Expr, ExprVariant, FileAst, Ident, Literal, Node, NodeSignature,
-        SpannedIdent, UnOp, Var, VarType,
+        BinOp, Equation, Expr, ExprVariant, FileAst, Ident, Literal, Node, NodeItem, NodeSignature,
+        ResetBlock, SpannedIdent, UnOp, Var, VarType,
     },
     error::{Error, Result},
 };
@@ -205,6 +205,28 @@ impl<'i> Parse<'i> for Equation<'i> {
     }
 }
 
+impl<'i> Parse<'i> for ResetBlock<'i> {
+    const RULE: Rule = Rule::reset_block;
+
+    fn parse(input: Pair<'i, Rule>) -> Result<Self> {
+        match_inner!(input = [Rule::RESET as rst, _ as body, Rule::EVERY, _ as every] => {
+            Ok(Self::new(NodeItem::parse_list(body.into_inner())?, Expr::parse(every)?, rst.as_span()))
+        })
+    }
+}
+
+impl<'i> Parse<'i> for NodeItem<'i> {
+    const RULE: Rule = Rule::node_body_item;
+
+    fn parse(input: Pair<'i, Rule>) -> Result<Self> {
+        match input.as_rule() {
+            Rule::eq => Equation::parse(input).map(Self::Equation),
+            Rule::reset_block => ResetBlock::parse(input).map(Self::ResetBlock),
+            _ => unreachable!(),
+        }
+    }
+}
+
 impl<'i> Parse<'i> for Node<'i> {
     const RULE: Rule = Rule::node;
 
@@ -225,7 +247,7 @@ impl<'i> Parse<'i> for Node<'i> {
             };
 
             let signature = NodeSignature::new(name, input_args, output_args);
-            let body = Equation::parse_list(body.into_inner())?;
+            let body = NodeItem::parse_list(body.into_inner())?;
 
             Ok(Self::new(signature, local_vars, body))
         })

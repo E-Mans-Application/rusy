@@ -39,12 +39,27 @@ RETURNS = @{ "returns" ~ SEPARATOR }
 VAR     = @{ "var" ~ SEPARATOR }
 END     = @{ "end" ~ SEPARATOR }
 
+RESET = @{ "reset" ~ SEPARATOR }
+EVERY = @{ "every" ~ SEPARATOR }
+WHEN  = @{ "when" ~ SEPARATOR }
+MERGE = @{ "merge" ~ SEPARATOR }
+
 IF    = @{ "if" ~ SEPARATOR }
 THEN  = @{ "then" ~ SEPARATOR }
 ELSE  = @{ "else" ~ SEPARATOR }
 CONST = @{ "const" ~ SEPARATOR }
 
-keyword = _{ LET | TEL | NODE | RETURNS | VAR | END | IF | THEN | ELSE | CONST | bin_op | LIT_TRUE | LIT_FALSE | OPEN | prim_typ }
+AUTOMATON = @{ "automaton" ~ SEPARATOR }
+STATE     = @{ "state" ~ SEPARATOR }
+DO        = @{ "do" ~ SEPARATOR }
+UNTIL     = @{ "until" ~ SEPARATOR }
+UNLESS    = @{ "unless" ~ SEPARATOR }
+CONTINUE  = @{ "continue" ~ SEPARATOR }
+
+node_kw     = _{ LET | TEL | NODE | RETURNS | VAR | RESET | EVERY }
+automata_kw = _{ AUTOMATON | STATE | DO | UNTIL | UNLESS | CONTINUE }
+expr_kw     = _{ IF | THEN | ELSE | CONST | WHEN | RESET | MERGE }
+keyword     = _{ node_kw | automata_kw | expr_kw | OPEN | END | bin_op | prim_typ | LIT_TRUE | LIT_FALSE }
 
 ident = @{ !keyword ~ ASCII_ALPHA ~ (ASCII_ALPHANUMERIC | "_")* }
 
@@ -58,7 +73,7 @@ LIT_FALSE = ${ "false" ~ SEPARATOR }
 typ        =  { prim_typ }
 ident_list =  { ident ~ (COMMA ~ ident)* }
 params     =  { ident_list ~ COLON ~ typ }
-param_list = _{ params ~ (SEMICOL ~ params)* }
+param_list = _{ params ~ (SEMICOL ~ params)* ~ SEMICOL? }
 
 literal =  { LIT_TRUE | LIT_FALSE | float | int }
 un_op   = _{ UMINUS | NOT | PRE }
@@ -68,8 +83,8 @@ expr_list    = { expr ~ (COMMA ~ expr)* }
 fun_call     = { ident ~ LPAREN ~ expr_list? ~ RPAREN }
 if_then_else = { IF ~ expr ~ THEN ~ expr ~ ELSE ~ expr }
 
-expr_simple = _{  
-  | (LPAREN ~ expr_list ~ RPAREN)
+expr_simple = _{
+    (LPAREN ~ expr_list ~ RPAREN)
   | literal
   | fun_call
   | ident
@@ -77,16 +92,19 @@ expr_simple = _{
 }
 expr        =  { (un_op* ~ expr_simple ~ (bin_op ~ un_op* ~ expr_simple)*) }
 
-eq      = { pattern ~ EQUAL ~ expr ~ SEMICOL }
-pattern = { ident | (LPAREN ~ (ident ~ COMMA)+ ~ ident ~ RPAREN) }
+eq             =  { pattern ~ EQUAL ~ expr }
+reset_block    =  { RESET ~ node_body ~ EVERY ~ expr }
+node_body_item = _{ eq | reset_block }
+pattern        =  { ident | (LPAREN ~ (ident ~ COMMA)+ ~ ident ~ RPAREN) }
 
-input_args  = { param_list? }
-output_args = { param_list }
-local_vars  = { (VAR ~ output_args ~ SEMICOL)? }
-node_body   = { eq* }
+input_args       = { param_list? }
+output_args      = { param_list }
+local_vars_inner = { param_list }
+local_vars       = { (VAR ~ local_vars_inner ~ SEMICOL)? }
+node_body        = {  | node_body_item ~ (SEMICOL ~ node_body_item)* ~ SEMICOL? }
 
 node = {
-    NODE ~ ident ~ LPAREN ~ input_args ~ RPAREN ~ RETURNS ~ LPAREN ~ output_args ~ RPAREN ~ SEMICOL ~ local_vars ~ LET ~ node_body ~ TEL ~ SEMICOL?
+    NODE ~ ident ~ LPAREN ~ input_args ~ RPAREN ~ RETURNS ~ LPAREN ~ output_args ~ RPAREN ~ SEMICOL? ~ local_vars ~ LET ~ node_body ~ TEL ~ SEMICOL?
 }
 
 file = { SOI ~ node* ~ EOI }
