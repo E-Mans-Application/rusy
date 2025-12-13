@@ -379,7 +379,6 @@ impl<'i> TypedNode<'i> {
             |(state, mut tokens), equation| {
                 state.substate(|state| {
                     let (state, eq_tokens) = equation.compile(state);
-                    tokens.extend(eq_tokens);
 
                     if !equation.reset_every().is_empty() {
                         let reset_exprs = state.reset_exprs();
@@ -391,9 +390,10 @@ impl<'i> TypedNode<'i> {
                                 (state, tokens)
                             },
                         );
-
-                        (state, quote! { if #(#guard)||* { #reset_exprs } #tokens })
+                        tokens.extend(quote! { if #(#guard)||* { #reset_exprs } #eq_tokens });
+                        (state, tokens)
                     } else {
+                        tokens.extend(eq_tokens);
                         (state, tokens)
                     }
                 })
