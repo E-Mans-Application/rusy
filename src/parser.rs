@@ -215,6 +215,10 @@ impl<'i> Parse<'i> for NodeItem<'i> {
         match input.as_rule() {
             Rule::eq => Equation::parse(input).map(Self::Equation),
             Rule::reset_block => ResetBlock::parse(input).map(Self::ResetBlock),
+            Rule::automaton => Err(Error::new(
+                "automata are not supported yet",
+                input.as_span(),
+            )),
             _ => unreachable!(),
         }
     }
