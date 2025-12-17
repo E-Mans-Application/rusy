@@ -1,68 +1,13 @@
-use pest::Span;
-
 use crate::{
+    analysis::FileEnv,
     ast::{
-        BinOp, Equation, Expr, ExprVariant, FileAst, Ident, Literal, Node, NodeItem, ResetBlock,
-        SpannedIdent, UnOp, Var, VarType,
+        BinOp, Equation, Expr, ExprType, ExprVariant, FileAst, Function, Ident, Literal, Node,
+        NodeItem, ResetBlock, Span, SpannedIdent, TypedEquation, TypedExpr, TypedExprVariant,
+        TypedFile, TypedNode, UnOp, Var, VarType,
     },
-    builtins,
     error::{Error, Result},
-    tast::{
-        BuiltinFunction, ExprType, Function, TypedEquation, TypedExpr, TypedExprVariant, TypedFile,
-        TypedNode,
-    },
     utils::EnvHashMap,
 };
-
-#[derive(Debug, Clone)]
-pub struct FileEnv<'i> {
-    nodes: EnvHashMap<Ident, Function<'i>>,
-}
-
-impl<'i> FileEnv<'i> {
-    pub fn new() -> Result<Self> {
-        Self {
-            nodes: EnvHashMap::new(),
-        }
-        .add_builtin(builtins::int_of_real())?
-        .add_builtin(builtins::real_of_int())
-    }
-
-    pub fn add_builtin(self, builtin: BuiltinFunction) -> Result<Self> {
-        self.add_function(Function::Builtin(builtin))
-    }
-
-    pub fn add_node(self, node: &TypedNode<'i>) -> Result<Self> {
-        self.add_function(Function::Node(node.signature().clone()))
-    }
-
-    fn add_function(mut self, function: Function<'i>) -> Result<Self> {
-        let span = function.span_or_placeholder();
-        self.nodes.insert(
-            function.name().clone(),
-            function,
-            |previous| match previous {
-                Function::Builtin(builtin) => Error::new(
-                    format!("cannot redeclare builtin function `{}`", builtin.name()),
-                    span,
-                ),
-                Function::Node(previous) => {
-                    Error::new(format!("redeclaration of node `{}`", previous.name()), span).hint(
-                        format!("node `{}` previously defined here", previous.name()),
-                        previous.span(),
-                    )
-                }
-            },
-        )?;
-        Ok(self)
-    }
-
-    pub fn find_app(&self, name: &SpannedIdent<'_>) -> Result<&Function<'i>> {
-        self.nodes
-            .get(name.ident())
-            .ok_or_else(|| Error::new(format!("unbound node `{name}`"), name.span()))
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum VarMutability {
@@ -78,28 +23,32 @@ pub struct NodeEnv<'env, 'i> {
 
 impl<'env, 'i> NodeEnv<'env, 'i> {
     pub fn new(file: &'env FileEnv<'i>, node: &Node<'i>) -> Result<Self> {
-        let mut this = Self {
+        let this = Self {
             nodes: file,
             vars: EnvHashMap::new(),
         };
 
-        for var in node.input_args() {
-            this.add_var(var.clone(), VarMutability::Input)?;
-        }
-        for var in node.output_args() {
-            this.add_var(var.clone(), VarMutability::Writeable)?;
-        }
-        for var in node.local_vars() {
-            this.add_var(var.clone(), VarMutability::Writeable)?;
-        }
+        let this = node.input_args().iter().try_fold(this, |this, var| {
+            this.add_var(var.clone(), VarMutability::Input)
+        })?;
+
+        let this = node
+            .output_args()
+            .iter()
+            .chain(node.local_vars())
+            .try_fold(this, |this, var| {
+                this.add_var(var.clone(), VarMutability::Writeable)
+            })?;
 
         Ok(this)
     }
 
-    fn add_var(&mut self, var: Var<'i>, mutability: VarMutability) -> Result<()> {
+    fn add_var(mut self, var: Var<'i>, mutability: VarMutability) -> Result<Self> {
         let span = var.span();
-        self.vars
-            .insert(var.name().clone(), (var, mutability), |(previous, _)| {
+        self.vars.insert(
+            var.name().value().clone(),
+            (var, mutability),
+            |(previous, _)| {
                 Error::new(
                     format!("redeclaration of variable `{}`", previous.name()),
                     span,
@@ -108,14 +57,16 @@ impl<'env, 'i> NodeEnv<'env, 'i> {
                     format!("variable `{}` previously defined here", previous.name()),
                     previous.span(),
                 )
-            })
+            },
+        )?;
+        Ok(self)
     }
 
     pub fn find_var(&self, name: &SpannedIdent<'_>) -> Result<&(Var<'i>, VarMutability)> {
         let ident = name.ident();
         self.vars
             .get(ident)
-            .ok_or_else(|| Error::new(format!("unbound variable `{ident}`"), name.span()))
+            .ok_or_else(|| Error::unbound_variable(name))
     }
 
     pub fn find_app(&self, name: &SpannedIdent<'_>) -> Result<&Function<'i>> {
@@ -148,7 +99,7 @@ impl<'i> Expr<'i> {
             ExprVariant::Ident(ident) => {
                 let (var, _) = env.find_var(&ident)?;
                 Ok(TypedExpr::new(
-                    TypedExprVariant::Ident(var.spanned_name().clone()),
+                    TypedExprVariant::Ident(var.name().clone()),
                     var.typ().into(),
                     span,
                 ))
@@ -207,6 +158,18 @@ impl<'i> Expr<'i> {
                 let typ = typed_if_true.typ().clone();
                 Ok(TypedExpr::new(
                     TypedExprVariant::if_then_else(typed_cond, typed_if_true, typed_if_false),
+                    typ,
+                    span,
+                ))
+            }
+            ExprVariant::When(value, clock, expr) => {
+                let (var, _) = env.find_var(&clock)?;
+                ExprType::from(var.typ()).check_type(&VarType::Bool.into(), clock.span())?;
+
+                let typed = expr.typed(env)?;
+                let typ = typed.typ().clone();
+                Ok(TypedExpr::new(
+                    TypedExprVariant::when(value, clock, typed),
                     typ,
                     span,
                 ))
@@ -368,7 +331,6 @@ impl<'i> Equation<'i> {
                 })
                 .collect::<Result<ExprType>>()?;
 
-            // TODO better error message
             typed_expr.check_type(&lvalues_types).map_err(|err| {
                 err.hint("type mismatch for value assigned to this pattern", span)
             })?;
@@ -413,8 +375,8 @@ fn typed_node_body<'i>(
 impl<'i> Node<'i> {
     pub fn typed(self, env: &FileEnv<'i>) -> Result<TypedNode<'i>> {
         let env = NodeEnv::new(env, &self)?;
-        self.map(|signature, local_vars, equations| {
-            let typed_equations = typed_node_body(equations, &env)?;
+        self.map(|signature, local_vars, body| {
+            let typed_equations = typed_node_body(body, &env)?;
 
             let assigned =
                 typed_equations
@@ -469,13 +431,7 @@ impl<'i> Node<'i> {
 }
 
 impl<'i> FileAst<'i> {
-    pub fn typed(self) -> Result<TypedFile<'i>> {
-        let env = FileEnv::new()?;
-        let (_, typed_file) = self.typed_with_env(env)?;
-        Ok(typed_file)
-    }
-
-    pub fn typed_with_env(self, env: FileEnv<'i>) -> Result<(FileEnv<'i>, TypedFile<'i>)> {
+    pub fn typed(self, env: FileEnv<'i>) -> Result<(FileEnv<'i>, TypedFile<'i>)> {
         self.map(|nodes| {
             let (env, typed_nodes) =
                 nodes

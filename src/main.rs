@@ -2,15 +2,13 @@ use std::path::PathBuf;
 
 use clap::{CommandFactory, Parser};
 use owo_colors::OwoColorize;
-use pest::Span;
+
 use quote::quote;
 use rusy_lib::{
-    Error,
-    ast::{FileAst, SpannedIdent},
+    Error, 
+    ast::{FileAst, Function, Span, SpannedIdent},
     compile::generate_main,
     parser::Parse,
-    tast::Function,
-    typing::FileEnv,
 };
 
 #[derive(Parser, Debug)]
@@ -74,7 +72,7 @@ fn main() {
         return;
     }
 
-    let (env, typed_ast) = fallible!(ast.typed_with_env(FileEnv::new().unwrap()));
+    let (env, typed_ast) = fallible!(ast.analyze());
     let main_node = fallible!(cli.main_node.as_ref().map_or(Ok(None), |node| {
         let str = format!("--main-node {node}");
         let span = Span::new(&str, 0, str.len()).unwrap();
@@ -88,18 +86,17 @@ fn main() {
         }
     }));
 
-    let scheduled_ast = fallible!((|| typed_ast.validate()?.schedule())()).rewrite();
     if cli.verbose && !cli.type_only {
         eprintln!("--Typed AST:--");
-        eprint!("{scheduled_ast}");
+        eprint!("{typed_ast}");
         eprintln!("--End of AST--");
     }
     if cli.type_only {
-        println!("{scheduled_ast}");
+        println!("{typed_ast}");
         return;
     }
 
-    let compiled_ast = scheduled_ast.compile();
+    let compiled_ast = typed_ast.compile();
 
     let compiled_ast = if let Some(main_node) = &main_node {
         let compiled_main_node = generate_main(main_node);

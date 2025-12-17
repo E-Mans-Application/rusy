@@ -1,10 +1,9 @@
 use std::fmt::Display;
 
 use owo_colors::OwoColorize;
-use pest::Span;
 use thiserror::Error;
 
-use crate::{parser::Rule, tast::ExprType};
+use crate::{ast::{ExprType, Span, SpannedIdent}, parser::Rule};
 
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub struct Error {
@@ -62,6 +61,11 @@ impl Error {
             variant: ErrorVariant::Unspanned(message.into()),
             hints: vec![],
         }
+    }
+
+    pub fn unbound_variable(name: &SpannedIdent<'_>) -> Self {
+        let ident = name.ident();
+        Self::new(format!("unbound variable `{ident}`"), name.span())
     }
 
     pub fn wrong_type(expected: &ExprType, actual: &ExprType, span: Span<'_>) -> Self {

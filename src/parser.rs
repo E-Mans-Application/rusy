@@ -8,8 +8,8 @@ use pest_derive::Parser;
 
 use crate::{
     ast::{
-        BinOp, Equation, Expr, ExprVariant, FileAst, Ident, Literal, Node, NodeItem, NodeSignature,
-        ResetBlock, Spanned, SpannedIdent, UnOp, Var, VarType, merge_spans,
+        BinOp, Clock, Equation, Expr, ExprVariant, FileAst, Ident, Literal, Node, NodeItem,
+        NodeSignature, ResetBlock, Spanned, SpannedIdent, UnOp, Var, VarType, merge_spans,
     },
     error::{Error, Result},
 };
@@ -37,6 +37,7 @@ lazy_static! {
                 | Op::infix(Rule::MOD, Assoc::Left))
             .op(Op::prefix(Rule::UMINUS))
             .op(Op::prefix(Rule::NOT) | Op::prefix(Rule::PRE))
+            .op(Op::postfix(Rule::when_clause))
     };
 }
 
@@ -181,6 +182,20 @@ impl<'i> Parse<'i> for Expr<'i> {
                     full_span,
                 ))
             })
+            .map_postfix(|expr, when| {
+                let expr = expr?;
+                let expr_span = expr.span();
+                let when_span = when.as_span();
+                let clock = match_inner!(when = [_ as modifier, _ as clause] => {
+                    match modifier.as_rule() {
+                        Rule::WHEN => ClockAnnotation::parse(clause)?,
+                        Rule::WHENOT => ClockAnnotation { value: false, clock: SpannedIdent::parse(clause)? },
+                        _ => unreachable!()
+                    }
+                });
+                let span = merge_spans(expr_span, when_span).unwrap_or(expr_span);
+                Ok(Expr::new(ExprVariant::when(clock.value, clock.clock, expr), span))
+            })
             .parse(input.into_inner())
     }
 }
@@ -271,6 +286,7 @@ impl<'i> Var<'i> {
         enum Iter<'i> {
             Ok {
                 typ: VarType,
+                clock: Option<ClockAnnotation<'i>>,
                 pairs: Pairs<'i, Rule>,
             },
             Err(Error),
@@ -280,9 +296,9 @@ impl<'i> Var<'i> {
             type Item = Result<Var<'i>>;
             fn next(&mut self) -> Option<Self::Item> {
                 match self {
-                    Self::Ok { typ, pairs } => {
+                    Self::Ok { typ, clock, pairs } => {
                         let name = SpannedIdent::parse(pairs.next()?).unwrap();
-                        Some(Ok(Var::new(name, *typ)))
+                        Some(Ok(Var::new(name, *typ, clock.clone().into())))
                     }
                     Self::Err(_) => match std::mem::replace(self, Self::Consumed) {
                         Self::Err(error) => Some(Err(error)),
@@ -293,10 +309,13 @@ impl<'i> Var<'i> {
             }
         }
 
-        match_inner!(input = [_ as names, _ as typ] => {
-            match VarType::parse(typ) {
-                Ok(typ) => Iter::Ok { typ, pairs: names.into_inner() },
-                Err(error) => Iter::Err(error)
+        match_inner!(input = [_ as names, Rule::var_sig as sig] => {
+            let sig = sig.into_inner();
+            let typ =  sig.find_first_tagged("typ").unwrap();
+            let clock = sig.find_first_tagged("clk");
+            match (VarType::parse(typ), clock.map_or(Ok(None), |clock| ClockAnnotation::parse(clock).map(Some))) {
+                (Ok(typ), Ok(clock)) => Iter::Ok { typ, clock, pairs: names.into_inner() },
+                (Err(error), _) | (_, Err(error)) => Iter::Err(error)
             }
         })
     }
@@ -320,6 +339,45 @@ impl<'i> Parse<'i> for VarType {
                 Rule::REAL => Ok(Self::Float),
                 _ => Err(Error::new(format!("unrecognized type: `{}`", typ.as_str()), typ.as_span()).into())
             }
+        })
+    }
+}
+
+#[derive(Clone)]
+struct ClockAnnotation<'i> {
+    pub value: bool,
+    pub clock: SpannedIdent<'i>,
+}
+
+impl<'i> From<ClockAnnotation<'i>> for Clock<'i> {
+    fn from(value: ClockAnnotation<'i>) -> Self {
+        Self::Base.subclock(value.value, value.clock)
+    }
+}
+impl<'i> From<Option<ClockAnnotation<'i>>> for Clock<'i> {
+    fn from(value: Option<ClockAnnotation<'i>>) -> Self {
+        value.map_or(Self::Base, Into::into)
+    }
+}
+
+impl<'i> Parse<'i> for ClockAnnotation<'i> {
+    const RULE: Rule = Rule::clock_expr;
+
+    fn parse(input: Pair<'i, Rule>) -> Result<Self> {
+        match_inner!(input = [_ as clause] => {
+            let rule = clause.as_rule();
+            let id = Spanned::parse(clause.into_inner().find_first_tagged("id").unwrap())?;
+            match rule {
+                 Rule::pos_clock_expr => Ok(ClockAnnotation {
+                     value: true,
+                     clock: id,
+                 }),
+                 Rule::neg_clock_expr => Ok(ClockAnnotation {
+                     value: false,
+                     clock: id,
+                 }),
+                 _ => unreachable!(),
+             }
         })
     }
 }
@@ -357,25 +415,28 @@ impl<'i> Parse<'i> for Ident {
         Ok(input.as_str().into())
     }
 }
-impl<'i> Parse<'i> for SpannedIdent<'i> {
-    const RULE: Rule = Rule::ident;
+impl<'i, T> Parse<'i> for Spanned<'i, T>
+where
+    T: Parse<'i>,
+{
+    const RULE: Rule = T::RULE;
 
     fn parse(input: Pair<'i, Rule>) -> Result<Self> {
         let span = input.as_span();
-        Ident::parse(input).map(|ident| Self::new(ident, span))
+        T::parse(input).map(|value| Self::new(value, span))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use pest::Span;
+    use pest::{Parser, Span};
 
     use crate::{
         ast::{
             BinOp, Equation, Expr, ExprVariant, FileAst, Ident, Literal, Node, Spanned,
             SpannedIdent, UnOp,
         },
-        parser::Parse,
+        parser::{Parse, Rule},
     };
 
     fn make_span() -> Span<'static> {
@@ -465,5 +526,20 @@ mod tests {
             )
             .unwrap()
         );
+    }
+
+    #[test]
+    fn test_clock() {
+        let e = super::RusyParser::parse(super::Rule::clock_expr, "x")
+            .unwrap()
+            .next()
+            .unwrap()
+            .into_inner()
+            .next()
+            .unwrap()
+            .into_inner()
+            .find_first_tagged("id");
+
+        println!("{e:?}",);
     }
 }

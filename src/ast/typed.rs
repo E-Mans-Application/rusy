@@ -1,11 +1,10 @@
-use std::{borrow::Cow, fmt::Display, sync::Arc};
+use std::{borrow::Cow, fmt::Display, rc::Rc};
 
 use derive_where::derive_where;
-use pest::Span;
 use proc_macro2::TokenStream;
 
 use crate::{
-    ast::{BinOp, Ident, Literal, NodeSignature, SpannedIdent, UnOp, Var, VarType},
+    ast::{BinOp, Ident, Literal, NodeSignature, Span, SpannedIdent, UnOp, Var, VarType},
     error::{Error, Result},
     pretty::DisplayList,
 };
@@ -13,7 +12,7 @@ use crate::{
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub enum ExprType {
     Base(VarType),
-    Tuple(Arc<[ExprType]>),
+    Tuple(Rc<[ExprType]>),
 }
 
 impl ExprType {
@@ -66,7 +65,7 @@ impl From<Vec<VarType>> for ExprType {
 }
 impl FromIterator<Self> for ExprType {
     fn from_iter<T: IntoIterator<Item = Self>>(iter: T) -> Self {
-        let types = iter.into_iter().collect::<Arc<_>>();
+        let types = iter.into_iter().collect::<Rc<_>>();
         if types.len() == 1 {
             types[0].clone()
         } else {
@@ -112,7 +111,7 @@ pub type BuiltinBody = for<'i> fn(&[TokenStream]) -> TokenStream;
 #[derive_where(Hash, PartialEq, Eq)]
 pub struct BuiltinFunction {
     name: Ident,
-    input_types: Arc<[VarType]>,
+    input_types: Rc<[VarType]>,
     output_type: ExprType,
     #[derive_where(skip)]
     body: BuiltinBody,
@@ -121,7 +120,7 @@ pub struct BuiltinFunction {
 impl BuiltinFunction {
     pub fn new(
         name: Ident,
-        input_types: Arc<[VarType]>,
+        input_types: Rc<[VarType]>,
         output_type: ExprType,
         body: BuiltinBody,
     ) -> Self {
@@ -202,6 +201,7 @@ pub enum TypedExprVariant<'i> {
         Vec<TypedExpr<'i>>,
     ),
     IfThenElse(Box<TypedExpr<'i>>, Box<TypedExpr<'i>>, Box<TypedExpr<'i>>),
+    When(bool, SpannedIdent<'i>, Box<TypedExpr<'i>>),
     UnOp(UnOp, Box<TypedExpr<'i>>),
     BinOp(BinOp, Box<TypedExpr<'i>>, Box<TypedExpr<'i>>),
     Tuple(Vec<TypedExpr<'i>>),
@@ -220,6 +220,9 @@ impl<'i> TypedExprVariant<'i> {
         if_false: TypedExpr<'i>,
     ) -> Self {
         Self::IfThenElse(Box::new(cond), Box::new(if_true), Box::new(if_false))
+    }
+    pub fn when(value: bool, clock: SpannedIdent<'i>, expr: TypedExpr<'i>) -> Self {
+        Self::When(value, clock, Box::new(expr))
     }
 }
 
@@ -371,6 +374,9 @@ impl<'i> TypedNode<'i> {
     pub fn local_vars(&self) -> &[Var<'i>] {
         &self.local_vars
     }
+    pub fn local_vars_mut(&mut self) -> &mut [Var<'i>] {
+        &mut self.local_vars
+    }
 
     pub fn equations(&self) -> &[TypedEquation<'i>] {
         &self.equations
@@ -396,6 +402,10 @@ impl<'i> TypedFile<'i> {
 
     pub fn nodes(&self) -> &[TypedNode<'i>] {
         &self.nodes
+    }
+
+    pub fn nodes_mut(&mut self) -> &mut [TypedNode<'i>] {
+        &mut self.nodes
     }
 
     pub fn map<F, U>(self, f: F) -> U

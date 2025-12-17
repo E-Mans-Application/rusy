@@ -1,7 +1,4 @@
-use crate::{
-    ast::BinOp,
-    tast::{TypedEquation, TypedExpr, TypedExprVariant, TypedFile, TypedNode},
-};
+use crate::ast::{BinOp, TypedEquation, TypedExpr, TypedExprVariant, TypedFile, TypedNode};
 
 impl<'i> TypedExpr<'i> {
     pub fn rewrite(self) -> Self {
@@ -23,6 +20,9 @@ impl<'i> TypedExpr<'i> {
                 TypedExprVariant::BuiltinCall(app, body, args) => {
                     let args = args.into_iter().map(Self::rewrite).collect();
                     TypedExprVariant::BuiltinCall(app, body, args)
+                }
+                TypedExprVariant::When(value, clock, expr) => {
+                    TypedExprVariant::when(value, clock, expr.rewrite())
                 }
                 TypedExprVariant::UnOp(op, expr) => TypedExprVariant::un_op(op, expr.rewrite()),
                 TypedExprVariant::BinOp(BinOp::Fby, lhs, rhs) => {

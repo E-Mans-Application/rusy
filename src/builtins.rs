@@ -1,6 +1,6 @@
 use quote::quote;
 
-use crate::{ast::VarType, tast::BuiltinFunction};
+use crate::ast::{BuiltinFunction, VarType};
 
 pub fn real_of_int() -> BuiltinFunction {
     BuiltinFunction::new(

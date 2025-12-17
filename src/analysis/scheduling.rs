@@ -1,11 +1,11 @@
 use std::collections::HashSet;
 
-use pest::Span;
-
 use crate::{
-    ast::{BinOp, Ident, SpannedIdent, UnOp, Var},
+    ast::{
+        BinOp, Ident, Span, SpannedIdent, TypedEquation, TypedExpr, TypedExprVariant, TypedFile,
+        TypedNode, Var, UnOp,
+    },
     error::{Error, Result},
-    tast::{TypedEquation, TypedExpr, TypedExprVariant, TypedFile, TypedNode},
 };
 
 impl TypedExpr<'_> {
@@ -26,6 +26,10 @@ impl TypedExpr<'_> {
                 let acc = if_true.instant_dep(acc);
                 let acc = if_false.instant_dep(acc);
                 acc
+            }
+            TypedExprVariant::When(_, clock, expr) => {
+                acc.insert(clock.ident().clone());
+                expr.instant_dep(acc)
             }
             TypedExprVariant::BinOp(op, lhs, rhs) => {
                 let acc = lhs.instant_dep(acc);
@@ -71,7 +75,11 @@ struct Scheduler<'i> {
 }
 
 impl<'i> Scheduler<'i> {
-    pub fn new(equations: Vec<TypedEquation<'i>>, input_vars: &[Var<'i>], span: Span<'i>) -> Self {
+    pub fn new(
+        equations: Vec<TypedEquation<'i>>,
+        input_vars: &[Var<'i>],
+        span: Span<'i>,
+    ) -> Self {
         let mut graph = Vec::with_capacity(equations.len());
         for eq in equations {
             let dependency = eq.expr().instant_dep(HashSet::new());

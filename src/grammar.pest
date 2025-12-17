@@ -1,9 +1,10 @@
-LPAREN  = _{ "(" }
-RPAREN  = _{ ")" }
-COMMA   = _{ "," }
-SEMICOL = _{ ";" }
-COLON   = _{ ":" }
-EQUAL   =  { "=" }
+LPAREN      = _{ "(" }
+RPAREN      = _{ ")" }
+COMMA       = _{ "," }
+SEMICOL     = _{ ";" }
+COLON       = _{ ":" }
+COLON_COLON = _{ "::" }
+EQUAL       =  { "=" }
 
 PLUS   =  { "+" }
 MINUS  =  { "-" }
@@ -39,10 +40,12 @@ RETURNS = @{ "returns" ~ SEPARATOR }
 VAR     = @{ "var" ~ SEPARATOR }
 END     = @{ "end" ~ SEPARATOR }
 
-RESET = @{ "reset" ~ SEPARATOR }
-EVERY = @{ "every" ~ SEPARATOR }
-WHEN  = @{ "when" ~ SEPARATOR }
-MERGE = @{ "merge" ~ SEPARATOR }
+RESET  = @{ "reset" ~ SEPARATOR }
+EVERY  = @{ "every" ~ SEPARATOR }
+WHEN   = @{ "when" ~ SEPARATOR }
+WHENOT = @{ "whenot" ~ SEPARATOR }
+ON     = @{ "on" ~ SEPARATOR }
+MERGE  = @{ "merge" ~ SEPARATOR }
 
 IF    = @{ "if" ~ SEPARATOR }
 THEN  = @{ "then" ~ SEPARATOR }
@@ -67,13 +70,15 @@ exponent = @{ ("e" | "E") ~ ("+" | "-")? ~ ASCII_DIGIT+ }
 float    = @{ (ASCII_DIGIT+ ~ "." ~ ASCII_DIGIT* ~ exponent?) | (ASCII_DIGIT* ~ "." ~ ASCII_DIGIT+ ~ exponent?) | (ASCII_DIGIT+ ~ exponent) }
 int      = @{ ASCII_DIGIT+ }
 
-LIT_TRUE  = ${ "true" ~ SEPARATOR }
-LIT_FALSE = ${ "false" ~ SEPARATOR }
+LIT_TRUE  = @{ "true" ~ SEPARATOR }
+LIT_FALSE = @{ "false" ~ SEPARATOR }
 
-typ        =  { prim_typ }
-ident_list =  { ident ~ (COMMA ~ ident)* }
-params     =  { ident_list ~ COLON ~ typ }
-param_list = _{ params ~ (SEMICOL ~ params)* }
+typ         =  { prim_typ }
+clock_annot =  _{ (COLON_COLON | WHEN | ON) ~ #clk = clock_expr }
+var_sig     =  { #typ = typ ~ clock_annot? }
+ident_list  =  { ident ~ (COMMA ~ ident)* }
+params      =  { ident_list ~ COLON ~ var_sig? }
+param_list  = _{ params ~ (SEMICOL ~ params)* }
 
 literal =  { LIT_TRUE | LIT_FALSE | float | int }
 un_op   = _{ UMINUS | NOT | PRE }
@@ -82,15 +87,21 @@ bin_op  = _{ ARROW | IMPL | PLUS | MINUS | MUL | DIV | NEQ | GE | GT | LE | LT |
 expr_list    = { expr ~ (COMMA ~ expr)* }
 fun_call     = { ident ~ LPAREN ~ expr_list? ~ RPAREN }
 if_then_else = { IF ~ expr ~ THEN ~ expr ~ ELSE ~ expr }
+when_clause  = { WHEN ~ clock_expr | WHENOT ~ ident }
 
-expr_simple = _{
+expr_atom   = _{
     (LPAREN ~ expr_list ~ RPAREN)
   | literal
   | fun_call
   | ident
   | if_then_else
 }
-expr        =  { un_op* ~ expr_simple ~ (bin_op ~ un_op* ~ expr_simple)* }
+expr_simple = _{ un_op* ~ expr_atom ~ when_clause* }
+expr        =  { un_op* ~ expr_simple ~ (bin_op ~ expr_simple)* }
+
+pos_clock_expr = { #id = ident | LIT_TRUE ~ LPAREN ~ #id = ident ~ RPAREN }
+neg_clock_expr = { NOT ~ #id = ident | NOT ~ LPAREN ~ #id = ident ~ RPAREN | LIT_FALSE ~ LPAREN ~ #id = ident ~ RPAREN }
+clock_expr     = { neg_clock_expr | pos_clock_expr }
 
 automaton            = { AUTOMATON ~ (automaton_state)+ ~ END }
 automaton_state      = { STATE ~ ident ~ DO ~ node_body ~ transition_condition ~ transition_action }

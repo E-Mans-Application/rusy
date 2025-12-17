@@ -20,12 +20,9 @@ let
 tel",
     )
     .unwrap()
-    .typed()
+    .analyze()
     .unwrap()
-    .validate()
-    .unwrap()
-    .schedule()
-    .unwrap()
+    .1
     .compile();
 
     println!("{t}");

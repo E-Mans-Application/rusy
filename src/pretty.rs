@@ -1,8 +1,8 @@
 use std::fmt::Display;
 
-use crate::{
-    ast::{BinOp, Ident, Literal, NodeSignature, SpannedIdent, UnOp, Var},
-    tast::{TypedEquation, TypedExpr, TypedExprVariant, TypedFile, TypedNode},
+use crate::ast::{
+    BinOp, Ident, Literal, NodeSignature, SpannedIdent, TypedEquation, TypedExpr, TypedExprVariant,
+    TypedFile, TypedNode, UnOp, Var,
 };
 
 impl Display for Ident {
@@ -80,6 +80,9 @@ impl Display for TypedExprVariant<'_> {
                 )?;
                 write!(f, ")")
             }
+            Self::When(value, clock, expr) => {
+                write!(f, "{expr} when {value}({clock})")
+            }
             Self::UnOp(op, expr) => {
                 write!(f, "{op}{expr}")
             }
@@ -141,7 +144,7 @@ impl Display for TypedEquation<'_> {
 
 impl Display for Var<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}: {}", self.spanned_name(), self.typ())
+        write!(f, "{}: {}", self.name(), self.typ())
     }
 }
 
@@ -150,7 +153,7 @@ impl Display for NodeSignature<'_> {
         write!(
             f,
             "node {}({}) returns ({});",
-            self.spanned_name(),
+            self.name(),
             DisplayList {
                 values: self.input_args(),
                 sep: ";"

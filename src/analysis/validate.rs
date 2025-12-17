@@ -1,9 +1,6 @@
-use pest::Span;
-
 use crate::{
-    ast::{BinOp, UnOp},
+    ast::{BinOp, Span, TypedEquation, TypedExpr, TypedExprVariant, TypedFile, TypedNode, UnOp},
     error::{Error, Result},
-    tast::{TypedEquation, TypedExpr, TypedExprVariant, TypedFile, TypedNode},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +45,7 @@ impl<'i> TypedExpr<'i> {
                 cond.require_initialized()?;
                 Ok(if_true.is_initialized()?.and(if_false.is_initialized()?))
             }
+            TypedExprVariant::When(_, _, expr) => expr.is_initialized(),
             TypedExprVariant::UnOp(op, expr) => {
                 expr.require_initialized()?;
                 match op {
@@ -89,14 +87,10 @@ impl<'i> TypedNode<'i> {
     }
 }
 impl<'i> TypedFile<'i> {
-    pub fn validate_ref(&self) -> Result<()> {
+    pub fn validate(&self) -> Result<()> {
         for node in self.nodes() {
             node.validate()?;
         }
         Ok(())
-    }
-    pub fn validate(self) -> Result<Self> {
-        self.validate_ref()?;
-        Ok(self)
     }
 }
