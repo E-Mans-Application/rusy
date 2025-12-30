@@ -22,7 +22,7 @@ pub fn generate_simulation(main_node: &NodeSignature<'_>) -> pm2::TokenStream {
     let input_names = main_node
         .input_args()
         .iter()
-        .map(|var| *var.name())
+        .map(|var| var.name().prefixed_var_name())
         .collect::<Vec<_>>();
     let parse_exprs = main_node
         .input_args()
@@ -51,7 +51,7 @@ pub fn generate_simulation(main_node: &NodeSignature<'_>) -> pm2::TokenStream {
 
     quote! {
 
-        pub fn main() {let r#for = k;
+        pub fn main() {
             let mut inputs = InputStream::new();
             let mut node = #node_name::new();
             let is_terminal = inputs.is_terminal();

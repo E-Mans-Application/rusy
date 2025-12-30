@@ -97,8 +97,9 @@ impl AtomOrTuple<Ident> {
 }
 
 impl AtomicExpr {
-    fn to_imperative(&self, env: &mut StateBuilder) -> ImpExpr<Ident> {
-        match self {
+    fn to_imperative(&self, env: &mut StateBuilder) -> (ImpExpr<Ident>, Block<Ident>) {
+        let mut block = Block::empty();
+        let expr = match self {
             Self::Atom(atom) => ImpExpr::Atom(atom.resolve(env)),
             Self::Pre(_, atom) => atom.resolve(env).into(),
             Self::NodeApp(name, _, args) => {
@@ -109,6 +110,10 @@ impl AtomicExpr {
             Self::BinOp(op, lhs, rhs) => ImpExpr::BinOp(*op, lhs.resolve(env), rhs.resolve(env)),
             Self::Arrow(init, then) => {
                 let state = env.new_field(VarType::Bool, Some(Literal::LitBool(true)));
+                block.insert(Statement::Assign(
+                    vec![(Target::state(state), VarType::Bool)],
+                    ImpExpr::Atom(Literal::LitBool(false).into()),
+                ));
                 ImpExpr::IfThenElse(Target::state(state), init.resolve(env), then.resolve(env))
             }
 
@@ -117,14 +122,15 @@ impl AtomicExpr {
                 if_true.resolve(env),
                 if_false.resolve(env),
             ),
-        }
+        };
+        (expr, block)
     }
 }
 
 impl Flow {
     fn to_imperative(&self, acc: &mut Block<Ident>, env: &mut StateBuilder) {
         let offset = env.len();
-        let expr = self.expr().to_imperative(env);
+        let (expr, updates) = self.expr().to_imperative(env);
 
         if let Some(rst) = self.reset_condition() {
             let reset_stmts = env.make_reset_statements(offset);
@@ -159,6 +165,7 @@ impl Flow {
         };
 
         acc.insert(self.clock().guarded(stmt, env));
+        acc.append(updates);
     }
 }
 

@@ -322,7 +322,7 @@ impl Display for Flow {
             .map(|(var, _)| var.to_string())
             .collect::<Vec<_>>()
             .join(", ");
-        write!(f, "let {lvalues} = {};", self.expr())?;
+        write!(f, "let {lvalues} = {}; on {};", self.expr(), self.clock())?;
         if let Some(cond) = self.reset_condition() {
             write!(f, " every {cond};")?;
         }

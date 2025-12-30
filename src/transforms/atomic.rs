@@ -1,6 +1,7 @@
 use crate::{
     ast::{
-        ClockedFile, Ident, atomic::{AtomicExpr, AtomicFile, Flow}
+        ClockedFile, Ident,
+        atomic::{AtomicExpr, AtomicFile, Flow},
     },
     transforms::Dependencies,
 };

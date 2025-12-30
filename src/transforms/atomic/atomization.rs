@@ -80,8 +80,13 @@ impl AtomicExprList {
 
 impl ClockedExpr<'_> {
     fn to_atom(&self, env: &mut Env) -> AtomOrTuple {
-        let expr = self.atomize(env);
-        expr.to_atoms(env, self.typ(), self.clock())
+        match self.kind() {
+            ClockedExprKind::When(_, _, expr) => expr.to_atom(env),
+            _ => {
+                let expr = self.atomize(env);
+                expr.to_atoms(env, self.typ(), self.clock())
+            }
+        }
     }
 
     fn atomize(&self, env: &mut Env) -> AtomicExprList {

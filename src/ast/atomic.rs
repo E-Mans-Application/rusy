@@ -329,9 +329,6 @@ impl AtomicNode {
     pub fn flows(&self) -> &Flows {
         &self.flows
     }
-    pub fn flows_mut(&mut self) -> &mut Flows {
-        &mut self.flows
-    }
 }
 
 #[derive(Clone, Debug)]
