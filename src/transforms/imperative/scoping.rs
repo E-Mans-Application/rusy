@@ -157,7 +157,8 @@ impl Block<Ident> {
                     }
                     live_within.extend(new_vars);
                 }
-                Statement::NodeReset(_) | Statement::Noop => (),
+                Statement::NodeReset(n) => new_stmts.push(Statement::NodeReset(*n)),
+                Statement::Noop => (),
                 Statement::Decl(_, _) => unreachable!(),
             }
         }

@@ -130,7 +130,12 @@ impl ClockedExpr<'_> {
 
                 std::iter::zip(atom_lhs, std::iter::zip(atom_rhs, rhs.typ()))
                     .map(|(l, (r, ty))| match l {
-                        Atom::Literal(init) => AtomicExpr::Pre(Some(init), r),
+                        Atom::Literal(init) => {
+                            let p = AtomicExpr::Pre(Some(init), r)
+                                .into_atom(env, &ty.into(), rhs.clock())
+                                .unwrap();
+                            AtomicExpr::Atom(p)
+                        }
                         _ => {
                             let r = r.pre().into_atom(env, &ty.into(), rhs.clock()).unwrap();
                             AtomicExpr::Arrow(l, r)

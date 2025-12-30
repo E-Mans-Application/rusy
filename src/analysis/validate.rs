@@ -123,7 +123,7 @@ impl<'i> TypedExpr<'i> {
             ExprKind::BinOp(op, lhs, rhs) => {
                 lhs.check_initialized(depth)?;
                 match **op {
-                    BinOp::Arrow | BinOp::Fby => rhs.check_initialized(depth + 1),
+                    BinOp::Arrow => rhs.check_initialized(depth + 1),
                     _ => rhs.check_initialized(depth),
                 }
             }

@@ -12,6 +12,7 @@ use crate::ast::{
 mod rename;
 mod scoping;
 
+#[derive(Debug, Clone)]
 struct StateBuilder {
     inner: IndexMap<Ident, NodeFieldType>,
 }

@@ -141,7 +141,7 @@ impl<'i, Expr> ExprKind<'i, Expr> {
             Self::UnOp(_, expr) => expr.is_constant(),
             Self::BinOp(op, _, _) if matches!(**op, BinOp::Arrow | BinOp::Fby) => false,
             Self::BinOp(_, lhs, rhs) => lhs.is_constant() && rhs.is_constant(),
-            Self::Tuple(exprs) => exprs.iter().any(Expr::is_stateful),
+            Self::Tuple(exprs) => exprs.iter().all(Expr::is_constant),
         }
     }
 }

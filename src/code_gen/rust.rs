@@ -192,9 +192,21 @@ impl ToTokens for Statement<Name> {
                 if_true,
                 if_false,
             } => {
-                tokens.extend(quote! {
-                    if #cond { #if_true } else { #if_false }
-                });
+                if !if_true.statements.is_empty() || !if_false.statements.is_empty() {
+                    if if_true.statements.is_empty() {
+                        tokens.extend(quote! {
+                            if !#cond  { #if_false }
+                        });
+                    } else if if_false.statements.is_empty() {
+                        tokens.extend(quote! {
+                            if #cond { #if_true }
+                        });
+                    } else {
+                        tokens.extend(quote! {
+                            if #cond { #if_true } else { #if_false }
+                        });
+                    }
+                }
             }
             Self::Noop => (),
         }
