@@ -151,10 +151,7 @@ impl ImpNode {
     fn scope(&self) -> Self {
         let live = HashSet::from_iter(self.outputs().iter().map(|(var, _)| Ident::variable(*var)));
 
-        let AnalyzeResult {
-            new_block, live, ..
-        } = self.body().step().scope(&live);
-        assert!(live.is_empty());
+        let AnalyzeResult { new_block, .. } = self.body().step().scope(&live);
 
         Self::new(
             self.name(),

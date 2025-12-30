@@ -180,6 +180,10 @@ impl Flows {
         0..self.len()
     }
 
+    pub fn contains(&self, ident: Ident) -> bool {
+        self.keys.contains_key(&ident)
+    }
+
     pub fn get_key(&self, ident: Ident) -> usize {
         self.keys[&ident]
     }

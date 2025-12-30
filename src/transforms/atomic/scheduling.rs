@@ -23,12 +23,14 @@ impl Graph {
 
         for (i, flow) in flows.iter().enumerate() {
             for dep in flow.dependencies() {
-                let idx = flows.get_key(dep);
+                if flows.contains(dep) {
+                    let idx = flows.get_key(dep);
 
-                if flows[idx].is_pre_update() {
-                    this.insert(idx, i);
-                } else {
-                    this.insert(i, idx);
+                    if flows[idx].is_pre_update() {
+                        this.insert(idx, i);
+                    } else {
+                        this.insert(i, idx);
+                    }
                 }
             }
         }

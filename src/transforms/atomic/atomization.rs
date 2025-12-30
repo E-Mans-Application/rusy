@@ -204,6 +204,10 @@ impl ClockedNodeItem<'_> {
                     for flow in sub_env.into_flows() {
                         env.add(flow.with_reset_condition(*atom));
                     }
+                } else {
+                    for flow in sub_env.into_flows() {
+                        env.add(flow);
+                    }
                 }
             }
             Self::ResetBlock { body, condition } => {

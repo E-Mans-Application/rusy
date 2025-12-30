@@ -22,7 +22,9 @@ impl AtomicNode {
             if !live[key] {
                 live[key] = true;
                 for dep in self.flows()[key].dependencies() {
-                    stack.push(self.flows().get_key(dep));
+                    if self.flows().contains(dep) {
+                        stack.push(self.flows().get_key(dep));
+                    }
                 }
             }
         }
