@@ -8,8 +8,9 @@ use pest_derive::Parser;
 
 use crate::{
     ast::{
-        BinOp, Clock, Equation, Expr, ExprVariant, FileAst, Ident, Literal, Node, NodeItem,
-        NodeSignature, ResetBlock, Spanned, SpannedIdent, UnOp, Var, VarType, merge_spans,
+        BinOp, ClockAnnotation, Equation, ExprKind, Literal, Name, Node, NodeItem, Spannable,
+        Spanned, SpannedName, UnOp, UntypedEquation, UntypedExpr, UntypedExprKind, UntypedFile,
+        UntypedNode, UntypedNodeItem, Var, VarType, merge_spans,
     },
     error::{Error, Result},
 };
@@ -95,22 +96,38 @@ pub trait Parse<'i>: Sized {
     }
 }
 
-impl<'i> Parse<'i> for Expr<'i> {
+impl<'i> Parse<'i> for UntypedExpr<'i> {
     const RULE: Rule = Rule::expr;
 
     fn parse(input: Pair<'i, Rule>) -> Result<Self> {
-        fn parse_if_then_else(input: Pair<'_, Rule>) -> Result<ExprVariant<'_>> {
+        fn parse_if_then_else(input: Pair<'_, Rule>) -> Result<UntypedExprKind<'_>> {
             match_inner!(input = [Rule::IF, _ as cond, Rule::THEN, _ as if_true, Rule::ELSE, _ as if_false] => {
-               Ok(ExprVariant::if_then_else(Expr::parse(cond)?, Expr::parse(if_true)?, Expr::parse(if_false)?))
+               Ok(ExprKind::if_then_else(UntypedExpr::parse(cond)?, UntypedExpr::parse(if_true)?, UntypedExpr::parse(if_false)?))
             })
         }
 
-        fn parse_fun_call(input: Pair<'_, Rule>) -> Result<ExprVariant<'_>> {
+        fn parse_fun_call(input: Pair<'_, Rule>) -> Result<UntypedExprKind<'_>> {
             match_inner!(input = [Rule::ident as ident, Rule::expr_list as args] => {
-                let name = SpannedIdent::parse(ident)?;
-                let args = Expr::parse_list(args.into_inner())?;
+                let name = SpannedName::parse(ident)?;
+                let args = UntypedExpr::parse_list(args.into_inner())?;
 
-                Ok(ExprVariant::FunApp(name, args))
+                Ok(ExprKind::NodeApp(name, args))
+            })
+        }
+
+        fn parse_merge(input: Pair<'_, Rule>) -> Result<UntypedExprKind<'_>> {
+            match_inner!(input = [Rule::ident as ident, Rule::merge_branches as branches] => {
+                let clock = SpannedName::parse(ident)?;
+                let MergeBranches { if_true, if_false } = MergeBranches::parse(branches)?;
+                Ok(ExprKind::merge(clock, if_true, if_false))
+            })
+        }
+
+        fn parse_typ_cast(input: Pair<'_, Rule>) -> Result<UntypedExprKind<'_>> {
+            match_inner!(input = [_ as typ, _ as expr] => {
+                let op = Spanned::<VarType>::parse(typ)?.map(UnOp::PrimCast);
+                let expr = UntypedExpr::parse(expr)?;
+                Ok(ExprKind::un_op(op, expr))
             })
         }
 
@@ -123,13 +140,15 @@ impl<'i> Parse<'i> for Expr<'i> {
                         if exprs.len() == 1 {
                             return Ok(exprs.into_iter().next().unwrap());
                         } else {
-                            ExprVariant::Tuple(exprs)
+                            ExprKind::Tuple(exprs)
                         }
                     }
-                    Rule::literal => Literal::parse(primary).map(ExprVariant::Lit)?,
-                    Rule::ident => ExprVariant::Ident(SpannedIdent::parse(primary)?),
+                    Rule::literal => Literal::parse(primary).map(ExprKind::Lit)?,
+                    Rule::ident => ExprKind::Ident(SpannedName::parse(primary)?),
                     Rule::if_then_else => parse_if_then_else(primary)?,
+                    Rule::typ_cast => parse_typ_cast(primary)?,
                     Rule::fun_call => parse_fun_call(primary)?,
+                    Rule::merge_expr => parse_merge(primary)?,
                     rule => unreachable!("rule {rule:?} should not appear here"),
                 };
 
@@ -160,8 +179,8 @@ impl<'i> Parse<'i> for Expr<'i> {
 
                 let full_span = merge_spans(lhs.span(), rhs.span()).unwrap_or(op_span);
 
-                Ok(Expr::new(
-                    ExprVariant::bin_op(Spanned::new(op, op_span), lhs, rhs),
+                Ok(UntypedExpr::new(
+                    ExprKind::bin_op(Spanned::new(op, op_span), lhs, rhs),
                     full_span,
                 ))
             })
@@ -178,7 +197,7 @@ impl<'i> Parse<'i> for Expr<'i> {
                 let full_span = merge_spans(op_span, e.span()).unwrap_or(op_span);
 
                 Ok(Self::new(
-                    ExprVariant::un_op(Spanned::new(op, op_span), e),
+                    ExprKind::un_op(Spanned::new(op, op_span), e),
                     full_span,
                 ))
             })
@@ -189,47 +208,92 @@ impl<'i> Parse<'i> for Expr<'i> {
                 let clock = match_inner!(when = [_ as modifier, _ as clause] => {
                     match modifier.as_rule() {
                         Rule::WHEN => ClockAnnotation::parse(clause)?,
-                        Rule::WHENOT => ClockAnnotation { value: false, clock: SpannedIdent::parse(clause)? },
+                        Rule::WHENOT => ClockAnnotation { value: false, clock: SpannedName::parse(clause)? },
                         _ => unreachable!()
                     }
                 });
                 let span = merge_spans(expr_span, when_span).unwrap_or(expr_span);
-                Ok(Expr::new(ExprVariant::when(clock.value, clock.clock, expr), span))
+                Ok(UntypedExpr::new(ExprKind::when(clock.value, clock.clock, expr), span))
             })
             .parse(input.into_inner())
     }
 }
 
-impl<'i> Parse<'i> for Equation<'i> {
+struct MergeBranches<'i> {
+    if_true: UntypedExpr<'i>,
+    if_false: UntypedExpr<'i>,
+}
+
+impl<'i> MergeBranches<'i> {
+    fn parse_named(branch1: Pair<'i, Rule>, branch2: Pair<'i, Rule>) -> Result<Self> {
+        let (val1, expr1) = match_inner!(branch1 = [_ as guard, _ as branch] => {
+            (guard.as_rule(), UntypedExpr::parse(branch)?)
+        });
+        let (span, val2, expr2) = match_inner!(branch2 = [_ as guard, _ as branch] => {
+            (guard.as_span(), guard.as_rule(), UntypedExpr::parse(branch)?)
+        });
+
+        match (val1, val2) {
+            (Rule::LIT_TRUE, Rule::LIT_FALSE) => Ok(Self {
+                if_true: expr1,
+                if_false: expr2,
+            }),
+            (Rule::LIT_FALSE, Rule::LIT_TRUE) => Ok(Self {
+                if_true: expr2,
+                if_false: expr1,
+            }),
+            (Rule::LIT_FALSE, Rule::LIT_FALSE) => Err(Error::new("duplicate branch `false`", span)),
+            (Rule::LIT_TRUE, Rule::LIT_TRUE) => Err(Error::new("duplicate branch `true`", span)),
+            _ => unreachable!(),
+        }
+    }
+}
+
+impl<'i> Parse<'i> for MergeBranches<'i> {
+    const RULE: Rule = Rule::merge_branches;
+
+    fn parse(input: Pair<'i, Rule>) -> Result<Self> {
+        match_inner!(input = [_ as branch1, _ as branch2] => {
+            assert_eq!(branch1.as_rule(), branch2.as_rule());
+            match branch1.as_rule() {
+                Rule::merge_branch_named => Self::parse_named(branch1, branch2),
+                Rule::merge_branch_unnamed => {
+                    let if_true = UntypedExpr::parse(branch1)?;
+                    let if_false = UntypedExpr::parse(branch2)?;
+                    Ok(Self{if_true, if_false})
+                }
+                _ => unreachable!(),
+            }
+        })
+    }
+}
+
+impl<'i> Parse<'i> for UntypedEquation<'i> {
     const RULE: Rule = Rule::eq;
 
     fn parse(input: Pair<'i, Rule>) -> Result<Self> {
         match_inner!(input = [_ as pattern, Rule::EQUAL as eq, _ as expr] => {
             let span = pattern.as_span();
-            let lvalues = SpannedIdent::parse_list(pattern.into_inner())?;
-            let expr = Expr::parse(expr)?;
+            let lvalues = SpannedName::parse_list(pattern.into_inner())?;
+            let expr = UntypedExpr::parse(expr)?;
             Ok(Self::new(lvalues, expr, span))
         })
     }
 }
 
-impl<'i> Parse<'i> for ResetBlock<'i> {
-    const RULE: Rule = Rule::reset_block;
-
-    fn parse(input: Pair<'i, Rule>) -> Result<Self> {
-        match_inner!(input = [Rule::RESET as rst, _ as body, Rule::EVERY, _ as every] => {
-            Ok(Self::new(NodeItem::parse_list(body.into_inner())?, Expr::parse(every)?, rst.as_span()))
-        })
-    }
-}
-
-impl<'i> Parse<'i> for NodeItem<'i> {
+impl<'i> Parse<'i> for UntypedNodeItem<'i> {
     const RULE: Rule = Rule::definition;
 
     fn parse(input: Pair<'i, Rule>) -> Result<Self> {
+        fn parse_reset_block(input: Pair<'_, Rule>) -> Result<UntypedNodeItem<'_>> {
+            match_inner!(input = [Rule::RESET as rst, _ as body, Rule::EVERY, _ as every] => {
+                Ok(UntypedNodeItem::ResetBlock { body: NodeItem::parse_list(body.into_inner())?, condition: UntypedExpr::parse(every)? })
+            })
+        }
+
         match input.as_rule() {
             Rule::eq => Equation::parse(input).map(Self::Equation),
-            Rule::reset_block => ResetBlock::parse(input).map(Self::ResetBlock),
+            Rule::reset_block => parse_reset_block(input),
             Rule::automaton => Err(Error::new(
                 "automata are not supported yet",
                 input.as_span(),
@@ -239,12 +303,12 @@ impl<'i> Parse<'i> for NodeItem<'i> {
     }
 }
 
-impl<'i> Parse<'i> for Node<'i> {
+impl<'i> Parse<'i> for UntypedNode<'i> {
     const RULE: Rule = Rule::node;
 
     fn parse(input: Pair<'i, Rule>) -> Result<Self> {
         match_inner!(input = [Rule::NODE, _ as name, _ as input_args, Rule::RETURNS, _ as output_args, _ as local_vars, Rule::LET, _ as body, Rule::TEL] => {
-            let name = SpannedIdent::parse(name)?;
+            let name = SpannedName::parse(name)?;
 
             let input_args = Var::parse_param_list(input_args.into_inner())?;
             let output_args = Var::parse_param_list(output_args.into_inner())?;
@@ -258,15 +322,14 @@ impl<'i> Parse<'i> for Node<'i> {
                 }})
             };
 
-            let signature = NodeSignature::new(name, input_args, output_args);
             let body = NodeItem::parse_list(body.into_inner())?;
 
-            Ok(Self::new(signature, local_vars, body))
+            Ok(Self::new(name, input_args, output_args, local_vars, body))
         })
     }
 }
 
-impl<'i> Parse<'i> for FileAst<'i> {
+impl<'i> Parse<'i> for UntypedFile<'i> {
     const RULE: Rule = Rule::file;
 
     fn parse(input: Pair<'i, Rule>) -> Result<Self> {
@@ -297,7 +360,7 @@ impl<'i> Var<'i> {
             fn next(&mut self) -> Option<Self::Item> {
                 match self {
                     Self::Ok { typ, clock, pairs } => {
-                        let name = SpannedIdent::parse(pairs.next()?).unwrap();
+                        let name = SpannedName::parse(pairs.next()?).unwrap();
                         Some(Ok(Var::new(name, *typ, clock.clone().into())))
                     }
                     Self::Err(_) => match std::mem::replace(self, Self::Consumed) {
@@ -340,23 +403,6 @@ impl<'i> Parse<'i> for VarType {
                 _ => Err(Error::new(format!("unrecognized type: `{}`", typ.as_str()), typ.as_span()).into())
             }
         })
-    }
-}
-
-#[derive(Clone)]
-struct ClockAnnotation<'i> {
-    pub value: bool,
-    pub clock: SpannedIdent<'i>,
-}
-
-impl<'i> From<ClockAnnotation<'i>> for Clock<'i> {
-    fn from(value: ClockAnnotation<'i>) -> Self {
-        Self::Base.subclock(value.value, value.clock)
-    }
-}
-impl<'i> From<Option<ClockAnnotation<'i>>> for Clock<'i> {
-    fn from(value: Option<ClockAnnotation<'i>>) -> Self {
-        value.map_or(Self::Base, Into::into)
     }
 }
 
@@ -408,7 +454,7 @@ impl<'i> Parse<'i> for Literal {
     }
 }
 
-impl<'i> Parse<'i> for Ident {
+impl<'i> Parse<'i> for Name {
     const RULE: Rule = Rule::ident;
 
     fn parse(input: Pair<'i, Rule>) -> Result<Self> {
@@ -433,10 +479,10 @@ mod tests {
 
     use crate::{
         ast::{
-            BinOp, Equation, Expr, ExprVariant, FileAst, Ident, Literal, Node, Spanned,
-            SpannedIdent, UnOp,
+            BinOp, Equation, ExprKind, FileAst, Literal, Name, Node, Spanned, SpannedName, UnOp,
+            UntypedExpr, UntypedExprKind,
         },
-        parser::{Parse, Rule},
+        parser::Parse,
     };
 
     fn make_span() -> Span<'static> {
@@ -447,26 +493,26 @@ mod tests {
         Spanned::new(value.into(), make_span())
     }
 
-    fn make_ident_expr(ident: impl Into<Ident>) -> ExprVariant<'static> {
-        ExprVariant::Ident(spanned(ident))
+    fn make_ident_expr(ident: impl Into<Name>) -> UntypedExprKind<'static> {
+        ExprKind::Ident(spanned(ident))
     }
 
-    fn make_expr(expr: ExprVariant<'_>) -> Expr<'_> {
-        Expr::new(expr, make_span())
+    fn make_expr(expr: UntypedExprKind<'_>) -> UntypedExpr<'_> {
+        UntypedExpr::new(expr, make_span())
     }
 
     #[test]
     fn test_expr_simple() {
-        let expr = Expr::parse_str("pre x + 1").unwrap();
+        let expr = UntypedExpr::parse_str("pre x + 1").unwrap();
         assert_eq!(
             expr,
-            make_expr(ExprVariant::BinOp(
+            make_expr(ExprKind::BinOp(
                 spanned(BinOp::Plus),
-                Box::new(make_expr(ExprVariant::UnOp(
+                Box::new(make_expr(ExprKind::UnOp(
                     spanned(UnOp::Pre),
                     Box::new(make_expr(make_ident_expr("x")))
                 ))),
-                Box::new(make_expr(ExprVariant::Lit(Literal::LitInt(1))))
+                Box::new(make_expr(ExprKind::Lit(Literal::LitInt(1))))
             ))
         );
     }
@@ -477,8 +523,8 @@ mod tests {
         assert_eq!(
             eq,
             Equation::new(
-                vec![SpannedIdent::new("x".into(), make_span())],
-                make_expr(ExprVariant::BinOp(
+                vec![SpannedName::new("x".into(), make_span())],
+                make_expr(ExprKind::BinOp(
                     spanned(BinOp::Plus),
                     Box::new(make_expr(make_ident_expr("y"))),
                     Box::new(make_expr(make_ident_expr("z")))

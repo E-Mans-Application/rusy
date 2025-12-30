@@ -1,14 +1,20 @@
+pub mod atomic;
+mod body;
 mod clock;
+mod ident;
+pub mod imperative;
+mod signature;
 mod typed;
-mod untyped;
 
+use std::borrow::Borrow;
+
+pub use body::*;
 pub use clock::*;
+pub use ident::*;
+pub use signature::*;
 pub use typed::*;
-pub use untyped::*;
 
-use std::{fmt::Display, rc::Rc};
-
-use derive_more::{AsRef, Deref, From, Into};
+use derive_more::{AsRef, Deref};
 use derive_where::derive_where;
 pub use pest::Span;
 
@@ -20,6 +26,12 @@ pub struct Spanned<'i, T> {
     value: T,
     #[derive_where(skip)]
     span: Span<'i>,
+}
+
+impl<T> Borrow<T> for Spanned<'_, T> {
+    fn borrow(&self) -> &T {
+        self
+    }
 }
 
 impl<'i, T> Spanned<'i, T> {
@@ -35,173 +47,161 @@ impl<'i, T> Spanned<'i, T> {
         self.value
     }
 
-    pub fn span(&self) -> Span<'i> {
+    pub fn map<F, U>(self, f: F) -> Spanned<'i, U>
+    where
+        F: FnOnce(T) -> U,
+    {
+        Spanned::new(f(self.value), self.span)
+    }
+}
+
+pub trait Spannable<'i> {
+    fn span(&self) -> Span<'i>;
+}
+
+impl<'i, T> Spannable<'i> for Spanned<'i, T> {
+    fn span(&self) -> Span<'i> {
         self.span
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, From, Into, AsRef, Deref)]
-pub struct Ident(#[deref(forward)] Rc<str>);
-
-impl From<&str> for Ident {
-    fn from(value: &str) -> Self {
-        Self(value.into())
-    }
-}
-
-pub type SpannedIdent<'i> = Spanned<'i, Ident>;
-
-impl<'i> SpannedIdent<'i> {
-    pub fn ident(&self) -> &Ident {
-        self.value()
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum BinOp {
-    Plus,
-    Minus,
-    Mul,
-    Div,
-    Gt,
-    Ge,
-    Lt,
-    Le,
-    Eq,
-    Neq,
-    And,
-    Or,
-    Mod,
-    Arrow,
-    Impl,
-    Fby,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum UnOp {
-    Minus,
-    Not,
-    Pre,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Literal {
-    LitBool(bool),
-    LitInt(i64),
-    LitFloat(f64),
-}
-
-impl PartialOrd for Literal {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        match (self, other) {
-            (Self::LitInt(lhs), Self::LitInt(rhs)) => Some(lhs.cmp(rhs)),
-            (Self::LitFloat(lhs), Self::LitFloat(rhs)) => lhs.partial_cmp(rhs),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum VarType {
-    Int,
-    Float,
-    Bool,
-}
-
-impl Display for VarType {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Int => write!(f, "int"),
-            Self::Float => write!(f, "real"),
-            Self::Bool => write!(f, "bool"),
-        }
-    }
-}
-
-pub fn merge_spans<'i>(lhs: Span<'i>, rhs: Span<'i>) -> Option<Span<'i>> {
-    let input = lhs.get_input();
-    (input.as_ptr() == rhs.get_input().as_ptr())
-        .then(|| Span::new(input, lhs.start(), rhs.end()))
-        .flatten()
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Var<'i> {
-    name: SpannedIdent<'i>,
+    name: SpannedName<'i>,
     typ: VarType,
-    clock: Clock<'i>,
+    clock: Option<ClockAnnotation<'i>>,
 }
 
 impl<'i> Var<'i> {
-    pub fn new(name: SpannedIdent<'i>, typ: VarType, clock: Clock<'i>) -> Self {
+    pub fn new(name: SpannedName<'i>, typ: VarType, clock: Option<ClockAnnotation<'i>>) -> Self {
         Self { name, typ, clock }
     }
 
-    pub fn name(&self) -> &SpannedIdent<'i> {
-        &self.name
-    }
-
-    pub fn span(&self) -> Span<'i> {
-        self.name.span()
+    pub fn name(&self) -> SpannedName<'i> {
+        self.name
     }
 
     pub fn typ(&self) -> VarType {
         self.typ
     }
 
-    pub fn clock(&self) -> &Clock<'i> {
-        &self.clock
+    pub fn with_clock(&self, clock: Clock) -> ClockedVar<'i> {
+        ClockedVar::new(self.name(), self.typ.clone(), clock)
     }
 
-    pub fn clock_mut(&mut self) -> &mut Clock<'i> {
-        &mut self.clock
+    pub fn clock_annotation(&self) -> Option<ClockAnnotation<'i>> {
+        self.clock
     }
+}
 
-    pub fn map<F, U>(self, f: F) -> U
-    where
-        F: FnOnce(SpannedIdent<'i>, VarType, Clock<'i>) -> U,
-    {
-        f(self.name, self.typ, self.clock)
+impl<'i> Spannable<'i> for Var<'i> {
+    fn span(&self) -> Span<'i> {
+        self.name.span()
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct NodeSignature<'i> {
-    name: SpannedIdent<'i>,
-    params: Vec<Var<'i>>,
-    returns: Vec<Var<'i>>,
+pub struct ClockedVar<'i> {
+    name: SpannedName<'i>,
+    typ: VarType,
+    clock: Clock,
 }
 
-impl<'i> NodeSignature<'i> {
-    pub fn new(name: SpannedIdent<'i>, params: Vec<Var<'i>>, returns: Vec<Var<'i>>) -> Self {
+impl<'i> ClockedVar<'i> {
+    pub fn new(name: SpannedName<'i>, typ: VarType, clock: Clock) -> Self {
+        Self { name, typ, clock }
+    }
+
+    pub fn name(&self) -> SpannedName<'i> {
+        self.name
+    }
+
+    pub fn typ(&self) -> VarType {
+        self.typ
+    }
+
+    pub fn clock(&self) -> &Clock {
+        &self.clock
+    }
+}
+
+impl<'i> Spannable<'i> for ClockedVar<'i> {
+    fn span(&self) -> Span<'i> {
+        self.name.span()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Node<'i, Var, Expr> {
+    name: SpannedName<'i>,
+    input_args: Vec<Var>,
+    output_args: Vec<Var>,
+    local_vars: Vec<Var>,
+    body: Vec<NodeItem<'i, Expr>>,
+}
+
+impl<'i, Var, Expr> Node<'i, Var, Expr> {
+    pub fn new(
+        name: SpannedName<'i>,
+        input_args: Vec<Var>,
+        output_args: Vec<Var>,
+        local_vars: Vec<Var>,
+        body: Vec<NodeItem<'i, Expr>>,
+    ) -> Self {
         Self {
             name,
-            params,
-            returns,
+            input_args,
+            output_args,
+            local_vars,
+            body,
         }
     }
 
-    pub fn name(&self) -> &SpannedIdent<'i> {
-        &self.name
+    pub fn name(&self) -> SpannedName<'i> {
+        self.name
     }
 
     pub fn span(&self) -> Span<'i> {
         self.name.span()
     }
 
-    pub fn input_args(&self) -> &[Var<'i>] {
-        &self.params
+    pub fn input_args(&self) -> &[Var] {
+        &self.input_args
+    }
+    pub fn output_args(&self) -> &[Var] {
+        &self.output_args
+    }
+    pub fn local_vars(&self) -> &[Var] {
+        &self.local_vars
     }
 
-    pub fn input_types(&self) -> Vec<VarType> {
-        self.params.iter().map(|var| var.typ()).collect()
+    pub fn body(&self) -> &[NodeItem<'i, Expr>] {
+        &self.body
+    }
+}
+
+impl<'i, Var, Expr> Node<'i, Var, Expr>
+where
+    for<'a> &'a Var: Into<Arg<'i>>,
+{
+    pub fn make_signature(&self) -> NodeSignature<'i> {
+        let params = self.input_args.iter().map(Into::into).collect();
+        let returns = self.output_args.iter().map(Into::into).collect();
+        NodeSignature::new(self.name, params, returns)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileAst<Node> {
+    nodes: Vec<Node>,
+}
+
+impl<Node> FileAst<Node> {
+    pub fn new(nodes: Vec<Node>) -> Self {
+        Self { nodes }
     }
 
-    pub fn output_args(&self) -> &[Var<'i>] {
-        &self.returns
-    }
-
-    pub fn output_types(&self) -> Vec<VarType> {
-        self.returns.iter().map(|var| var.typ()).collect()
+    pub fn nodes(&self) -> &[Node] {
+        &self.nodes
     }
 }

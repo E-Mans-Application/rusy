@@ -1,0 +1,64 @@
+use crate::{
+    ast::{
+        ClockedFile,
+        atomic::{AtomicExpr, AtomicFile, Flow},
+    },
+    transforms::Dependencies,
+};
+
+mod atomization;
+mod optimization;
+mod scheduling;
+
+impl AtomicExpr {
+    pub(super) fn dependencies(&self) -> Dependencies {
+        let mut deps = Dependencies::new();
+        match self {
+            Self::Atom(atom) => deps.insert_atom(*atom),
+            Self::Pre(ident) => deps.insert(*ident),
+            Self::UnOp(_, expr) => deps.insert_atom(*expr),
+            Self::BinOp(_, lhs, rhs) => {
+                for atom in lhs {
+                    deps.insert_atom(*atom);
+                }
+                for atom in rhs {
+                    deps.insert_atom(*atom);
+                }
+            }
+            Self::Mux(cond, if_true, if_false) => {
+                deps.insert(*cond);
+                deps.insert_atom(*if_true);
+                deps.insert_atom(*if_false);
+            }
+            Self::Arrow(init, then) => {
+                deps.insert_atom(*init);
+                deps.insert_atom(*then);
+            }
+            Self::NodeApp(_, _, args) => {
+                for arg in args {
+                    deps.insert_atom(*arg);
+                }
+            }
+        }
+        deps
+    }
+}
+
+impl Flow {
+    pub(super) fn dependencies(&self) -> Dependencies {
+        let mut dependencies = self.expr().dependencies();
+        if let Some(cond) = self.reset_condition() {
+            dependencies.insert_atom(cond);
+        }
+        dependencies
+    }
+}
+
+impl ClockedFile<'_> {
+    pub(super) fn to_atomic(&self) -> AtomicFile {
+        let file = self.atomize();
+        let file = file.optimize();
+        let file = file.schedule();
+        file
+    }
+}

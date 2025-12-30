@@ -1,9 +1,9 @@
 use proc_macro2::{self as pm2, TokenStream};
 use quote::{ToTokens, TokenStreamExt, quote};
 
-use crate::{
-    ast::{BinOp, Ident, Literal, NodeSignature, SpannedIdent, UnOp, Var, VarType},
-    tast::{ExprType, TypedEquation, TypedExpr, TypedExprVariant, TypedFile, TypedNode},
+use crate::ast::{
+    BinOp, ExprType, Ident, Literal, NodeSignature, SpannedIdent, TypedEquation, TypedExpr,
+    TypedExprVariant, TypedFile, TypedNode, UnOp, Var, VarType,
 };
 
 impl ToTokens for Literal {
@@ -51,6 +51,7 @@ impl ToTokens for VarType {
         }
     }
 }
+
 impl ToTokens for ExprType {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         match self {
@@ -72,6 +73,7 @@ impl ToTokens for UnOp {
             Self::Not => {
                 tokens.append(pm2::Punct::new('!', pm2::Spacing::Joint));
             }
+            Self::PrimCast(_) => todo!(),
         }
     }
 }
@@ -95,6 +97,30 @@ impl ToTokens for BinOp {
             Self::Mul => tokens.append(pm2::Punct::new('*', proc_macro2::Spacing::Alone)),
             Self::Div => tokens.append(pm2::Punct::new('/', proc_macro2::Spacing::Alone)),
             Self::Mod => tokens.append(pm2::Punct::new('%', proc_macro2::Spacing::Alone)),
+        }
+    }
+}
+
+impl VarType {
+    fn default_value(&self) -> TokenStream {
+        match self {
+            Self::Bool => pm2::Ident::new("false", pm2::Span::call_site()).into_token_stream(),
+            Self::Int => pm2::Literal::i64_suffixed(0).into_token_stream(),
+            Self::Float => pm2::Literal::f64_suffixed(0f64).into_token_stream(),
+        }
+    }
+}
+impl ExprType {
+    fn default_value(&self) -> TokenStream {
+        match self {
+            Self::Base(typ) => typ.default_value(),
+            Self::Tuple(tuple) => {
+                let values = tuple
+                    .iter()
+                    .map(|typ| typ.default_value())
+                    .collect::<Vec<_>>();
+                quote! { (#(#values),*)}
+            }
         }
     }
 }
@@ -167,7 +193,7 @@ impl NodeState {
         let field = StateField::new(
             id,
             typ.to_token_stream(),
-            init.unwrap_or_else(|| quote! { Default::default() }),
+            init.unwrap_or_else(|| typ.default_value()),
             reset,
         );
         self.fields.push(field);
@@ -266,6 +292,8 @@ impl<'i> TypedExpr<'i> {
                     quote! { if core::mem::replace(&mut #guard, false) { #lhs_tokens } else { #rhs_tokens} },
                 )
             }
+            TypedExprVariant::Merge(_, _, _) => todo!(),
+            TypedExprVariant::When(_, _, expr) => expr.compile(state),
             TypedExprVariant::UnOp(UnOp::Pre, expr) => {
                 let (state, var) = state.new_simple_field(expr.typ(), None);
                 let (state, tokens) = expr.compile(state);
@@ -421,7 +449,7 @@ impl<'i> TypedNode<'i> {
             .output_args()
             .iter()
             .map(|arg| {
-                let name = arg.spanned_name();
+                let name = arg.name();
                 quote! { #name }
             })
             .collect::<Vec<_>>();
@@ -459,168 +487,5 @@ impl<'i> TypedFile<'i> {
                 tokens.extend(node.compile());
                 tokens
             })
-    }
-}
-
-pub fn generate_main(main_node: &NodeSignature<'_>) -> TokenStream {
-    let node_name = main_node.compiled_name();
-
-    let input_args = main_node.input_args();
-    let input_args = format!("#inputs: {}", quote! { #(#input_args),* });
-    let output_args = main_node.output_args();
-    let output_args = format!("#outputs: {}", quote! { #(#output_args),* });
-
-    let input_names = main_node
-        .input_args()
-        .iter()
-        .map(|var| var.name())
-        .collect::<Vec<_>>();
-    let parse_exprs = main_node
-        .input_args()
-        .iter()
-        .map(|var| match var.typ() {
-            VarType::Int => (var.name(), quote! { inputs.parse_int() }),
-            VarType::Float => (var.name(), quote! { inputs.parse_float() }),
-            VarType::Bool => (var.name(), quote! { inputs.parse_bool() }),
-        })
-        .map(|(name, expr)| {
-            quote! {
-                let #name = loop {
-                    match #expr {
-                        Ok(input) => break input,
-                        Err(Signal::Quit | Signal::EOF) => std::process::exit(0),
-                        Err(Signal::Reset) => {
-                            node.reset();
-                            println!("#Node reset");
-                        }
-                    }
-                };
-            }
-        })
-        .collect::<Vec<_>>();
-
-    quote! {
-
-        pub fn main() {
-            let mut inputs = InputStream::new();
-            let mut node = #node_name::new();
-            let is_terminal = inputs.is_terminal();
-
-            println!(#input_args);
-            println!(#output_args);
-
-            for i in 0.. {
-                if is_terminal {
-                    println!("#step {}", i+1);
-                }
-                #(#parse_exprs)*
-                let output = node.step(#(#input_names),*);
-                println!("{output:?}");
-            }
-        }
-
-        pub enum Signal {
-            Reset,
-            Quit,
-            EOF,
-        }
-
-        pub struct InputStream {
-            stdin: std::io::StdinLock<'static>,
-            aux_buf: [u8; 32],
-        }
-
-        #[allow(unused)]
-        impl InputStream {
-            pub fn new() -> Self {
-                Self {
-                    stdin: std::io::stdin().lock(),
-                    aux_buf: [0; 32],
-                }
-            }
-
-            pub fn is_terminal(&self) -> bool {
-                std::io::IsTerminal::is_terminal(&self.stdin)
-            }
-
-            fn parse_token(&self, l: usize) -> Result<&str, Signal> {
-                if let Ok(t) = str::from_utf8(&self.aux_buf[..l]) {
-                    if t.starts_with('q') || t == "#q" || t == "#quit" {
-                        Err(Signal::Quit)
-                    } else if t == "#reset" {
-                        Err(Signal::Reset)
-                    } else {
-                        Ok(t)
-                    }
-                } else {
-                    eprintln!("invalid UTF-8 token");
-                    std::process::exit(2);
-                }
-            }
-
-            pub fn next_token(&mut self) -> Result<&str, Signal> {
-                let mut l = 0;
-                loop {
-                    let buf = std::io::BufRead::fill_buf(&mut self.stdin).expect("failed to read from stdin");
-                    if buf.is_empty() {
-                        if l == 0 {
-                            return Err(Signal::EOF);
-                        } else {
-                            return self.parse_token(l);
-                        };
-                    } else {
-                        let pos = buf
-                            .iter()
-                            .position(u8::is_ascii_whitespace)
-                            .unwrap_or(buf.len());
-                        if l + pos >= 32 {
-                            eprintln!("input too long");
-                            std::process::exit(2);
-                        }
-                        let buf_len = buf.len();
-                        self.aux_buf[l..l + pos].copy_from_slice(&buf[..pos]);
-                        std::io::BufRead::consume(&mut self.stdin, (pos + 1).min(buf_len));
-                        l += pos;
-
-                        if pos < buf_len && pos > 0 {
-                            return self.parse_token(l);
-                        }
-                    }
-                }
-            }
-
-            fn parse_float(&mut self) -> Result<f64, Signal> {
-                let t = self.next_token()?;
-                if let Ok(f) = t.parse() {
-                    Ok(f)
-                } else {
-                    eprintln!("invalid float literal: {t}");
-                    std::process::exit(2);
-                }
-            }
-
-            fn parse_int(&mut self) -> Result<i64, Signal> {
-                let t = self.next_token()?;
-                if let Ok(i) = t.parse() {
-                    Ok(i)
-                } else {
-                    eprintln!("invalid int literal: {t}");
-                    std::process::exit(2);
-                }
-            }
-
-            fn parse_bool(&mut self) -> Result<bool, Signal> {
-                let t = self.next_token()?;
-                if t == "0" || t.eq_ignore_ascii_case("f") || t.eq_ignore_ascii_case("false") {
-                    Ok(false)
-                } else if t == "1" || t.eq_ignore_ascii_case("t") || t.eq_ignore_ascii_case("true") {
-                    Ok(true)
-                } else {
-                    eprintln!("invalid bool literal: {t}");
-                    std::process::exit(2);
-                }
-            }
-        }
-
     }
 }

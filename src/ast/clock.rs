@@ -1,69 +1,190 @@
-use std::{fmt::Display, hash::Hash, rc::Rc};
+use std::{
+    fmt::Display,
+    hash::Hash,
+    rc::Rc,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
-use crate::ast::SpannedIdent;
+use derive_more::{Deref, From};
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum Clock<'i> {
-    Literal,
-    Base,
-    SubClock {
-        value: bool,
-        clock: SpannedIdent<'i>,
-        parent: Rc<Self>,
-    },
+use crate::ast::{Name, SpannedName};
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClockVar {
+    root: Option<u64>,
+    path: Path,
 }
 
-impl<'i> Clock<'i> {
-    pub fn subclock(&self, value: bool, clock: SpannedIdent<'i>) -> Self {
-        Clock::SubClock {
-            parent: Rc::new(self.clone()),
-            value,
-            clock,
+impl ClockVar {
+    pub fn fresh_clock() -> Self {
+        let var = COUNTER.fetch_add(1, Ordering::Relaxed);
+        Self {
+            root: Some(var),
+            path: Path::empty(),
         }
     }
 
-    pub fn is_base(&self) -> bool {
-        matches!(self, Self::Base)
-    }
-
-    pub fn parent(&self) -> Option<&Self> {
-        match self {
-            Clock::SubClock { parent, .. } => Some(parent),
-            _ => None,
+    pub fn base() -> Self {
+        Self {
+            root: None,
+            path: Path::empty(),
         }
     }
 
-    pub fn unify(&self, other: &Self) -> Option<Self> {
-        match (self, other) {
-            (Self::Literal, clk) | (clk, Self::Literal) => Some(clk.clone()),
-            (Self::Base, Self::Base) => Some(Self::Base),
-            (
-                Self::SubClock {
-                    value: v1,
-                    clock: clk1,
-                    parent: p1,
-                },
-                Self::SubClock {
-                    value: v2,
-                    clock: clk2,
-                    parent: p2,
-                },
-            ) if v1 == v2 && clk1 == clk2 => Some(p1.unify(p2)?.subclock(*v1, clk1.clone())),
-            _ => None,
+    pub fn subclock(&self, clock: Name, value: bool) -> Self {
+        Self {
+            root: self.root,
+            path: self.path.subclock(clock, value),
+        }
+    }
+
+    pub fn root(&self) -> Option<u64> {
+        self.root
+    }
+
+    pub fn tail(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn replace_root(&self, new_root: &Self) -> Self {
+        let mut new_path = new_root.path.to_vec();
+        new_path.extend_from_slice(&self.path);
+        Self {
+            root: new_root.root,
+            path: Path::new(new_path.into()),
+        }
+    }
+
+    pub fn unification_prefix(&self, other: &Self) -> Option<Self> {
+        if self.tail().ends_with(other.tail()) {
+            let len = self.tail().len() - other.tail().len();
+            Some(Self {
+                root: self.root,
+                path: self.path.truncate(len),
+            })
+        } else {
+            None
         }
     }
 }
+impl From<Clock> for ClockVar {
+    fn from(value: Clock) -> Self {
+        Self {
+            root: None,
+            path: value.path,
+        }
+    }
+}
+impl From<&Clock> for ClockVar {
+    fn from(value: &Clock) -> Self {
+        Self::from(value.clone())
+    }
+}
 
-impl<'i> Display for Clock<'i> {
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Deref, From)]
+pub struct Clock {
+    #[deref(forward)]
+    path: Path,
+}
+
+impl Clock {
+    pub fn base() -> Self {
+        Self {
+            path: Path::empty(),
+        }
+    }
+
+    pub fn parent(&self) -> Option<Self> {
+        if self.path.is_empty() {
+            None
+        } else {
+            Some(Self::from(self.path.truncate(self.path.len() - 1)))
+        }
+    }
+
+    pub fn subclock(&self, clock: Name, value: bool) -> Self {
+        Self {
+            path: self.path.subclock(clock, value),
+        }
+    }
+
+    pub fn depth(&self) -> usize {
+        self.path.len()
+    }
+
+    pub fn is_superclock_of(&self, other: &Self) -> bool {
+        other.path.starts_with(&self.path)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Deref)]
+pub struct Path(#[deref(forward)] Rc<[(Name, bool)]>);
+
+impl Path {
+    fn empty() -> Self {
+        thread_local! {
+            static EMPTY: Rc<[(Name, bool)]> =Rc::from([]);
+        }
+        let empty = EMPTY.with(|empty| Rc::clone(empty));
+        Self(empty)
+    }
+
+    fn new(value: Rc<[(Name, bool)]>) -> Self {
+        Self(value.into())
+    }
+
+    fn subclock(&self, clock: Name, value: bool) -> Self {
+        let mut path = self.0.to_vec();
+        path.push((clock, value));
+        Self(path.into())
+    }
+
+    fn truncate(&self, len: usize) -> Self {
+        Self(self.0[..len].into())
+    }
+}
+
+impl Display for Path {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Base => write!(f, "."),
-            Self::Literal => write!(f, "?"),
-            Self::SubClock {
-                value,
-                clock,
-                parent,
-            } => write!(f, "{value}({clock}) on {parent}"),
+        for (clk, value) in self.0.iter().rev() {
+            write!(f, "{value}({clk}) on ")?;
         }
+        Ok(())
+    }
+}
+
+impl Display for ClockVar {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.path)?;
+        if let Some(root) = self.root {
+            write!(f, "'{root}")
+        } else {
+            write!(f, ".")
+        }
+    }
+}
+impl Display for Clock {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.", self.path)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ClockAnnotation<'i> {
+    pub value: bool,
+    pub clock: SpannedName<'i>,
+}
+
+impl From<ClockAnnotation<'_>> for ClockVar {
+    fn from(annot: ClockAnnotation<'_>) -> Self {
+        Self::fresh_clock().subclock(*annot.clock, annot.value)
+    }
+}
+
+impl From<Option<ClockAnnotation<'_>>> for ClockVar {
+    fn from(value: Option<ClockAnnotation<'_>>) -> Self {
+        value.map_or_else(Self::base, Into::into)
     }
 }

@@ -74,7 +74,7 @@ LIT_TRUE  = @{ "true" ~ SEPARATOR }
 LIT_FALSE = @{ "false" ~ SEPARATOR }
 
 typ         =  { prim_typ }
-clock_annot =  _{ (COLON_COLON | WHEN | ON) ~ #clk = clock_expr }
+clock_annot = _{ (COLON_COLON | WHEN | ON) ~ #clk = clock_expr }
 var_sig     =  { #typ = typ ~ clock_annot? }
 ident_list  =  { ident ~ (COMMA ~ ident)* }
 params      =  { ident_list ~ COLON ~ var_sig? }
@@ -86,15 +86,23 @@ bin_op  = _{ ARROW | IMPL | PLUS | MINUS | MUL | DIV | NEQ | GE | GT | LE | LT |
 
 expr_list    = { expr ~ (COMMA ~ expr)* }
 fun_call     = { ident ~ LPAREN ~ expr_list? ~ RPAREN }
+typ_cast     = { prim_typ ~ LPAREN ~ expr ~ RPAREN }
 if_then_else = { IF ~ expr ~ THEN ~ expr ~ ELSE ~ expr }
 when_clause  = { WHEN ~ clock_expr | WHENOT ~ ident }
+
+merge_branch_named   = { (LIT_TRUE | LIT_FALSE) ~ ARROW ~ expr }
+merge_branch_unnamed = { !((LIT_TRUE | LIT_FALSE) ~ ARROW) ~ expr }
+merge_branches       = { (LPAREN ~ merge_branch_named ~ RPAREN){2} | (LPAREN ~ merge_branch_unnamed ~ RPAREN){2} }
+merge_expr           = { MERGE ~ ident ~ merge_branches }
 
 expr_atom   = _{
     (LPAREN ~ expr_list ~ RPAREN)
   | literal
   | fun_call
+  | typ_cast
   | ident
   | if_then_else
+  | merge_expr
 }
 expr_simple = _{ un_op* ~ expr_atom ~ when_clause* }
 expr        =  { un_op* ~ expr_simple ~ (bin_op ~ expr_simple)* }
@@ -117,7 +125,7 @@ input_args       = { (param_list ~ SEMICOL?)? }
 output_args      = { param_list ~ SEMICOL? }
 local_vars_inner = { param_list }
 local_vars       = { (VAR ~ local_vars_inner ~ SEMICOL?)? }
-node_body        = {  | definition ~ (SEMICOL ~ definition)* ~ SEMICOL? }
+node_body        = { (definition ~ (SEMICOL ~ definition)* ~ SEMICOL?)? }
 
 node = {
     NODE ~ ident ~ LPAREN ~ input_args ~ RPAREN ~ RETURNS ~ LPAREN ~ output_args ~ RPAREN ~ SEMICOL? ~ local_vars ~ LET ~ node_body ~ TEL ~ SEMICOL?

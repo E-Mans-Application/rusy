@@ -1,15 +1,22 @@
 use std::path::PathBuf;
 
-use clap::{CommandFactory, Parser};
+use clap::{CommandFactory, Parser, ValueEnum};
 use owo_colors::OwoColorize;
 
-use quote::quote;
+use quote::{ToTokens, quote};
 use rusy_lib::{
-    Error, 
-    ast::{FileAst, Function, Span, SpannedIdent},
-    compile::generate_main,
+    ast::{FileAst, Span, SpannedName},
+    code_gen::rust,
     parser::Parse,
 };
+
+#[derive(Copy, Clone, PartialEq, Eq, ValueEnum, Debug, Default)]
+enum WarningOption {
+    #[default]
+    On,
+    Off,
+    Error,
+}
 
 #[derive(Parser, Debug)]
 pub struct Arguments {
@@ -23,6 +30,8 @@ pub struct Arguments {
     parse_only: bool,
     #[arg(long)]
     type_only: bool,
+    #[arg(short = 'W', long, default_value = "on")]
+    warnings: WarningOption,
     #[arg(short, long)]
     verbose: bool,
     input: Option<String>,
@@ -47,7 +56,7 @@ macro_rules! fallible {
         fallible!($w, ERR_GENERAL, $err => $($arg)*)
     };
     ($w: expr) => {
-        fallible!($w, ERR_GENERAL, err => "{err}")
+        fallible!($w, ERR_GENERAL, err => "{}: {err}", "error".red().bold())
     };
 }
 
@@ -72,19 +81,28 @@ fn main() {
         return;
     }
 
-    let (env, typed_ast) = fallible!(ast.analyze());
+    let (env, warnings, typed_ast) = fallible!(ast.analyze());
     let main_node = fallible!(cli.main_node.as_ref().map_or(Ok(None), |node| {
         let str = format!("--main-node {node}");
         let span = Span::new(&str, 0, str.len()).unwrap();
 
-        match env.find_app(&SpannedIdent::new((&**node).into(), span))? {
-            Function::Builtin(_) => Err(Error::new(
-                "the main node cannot be a builtin function",
-                span,
-            )),
-            Function::Node(node) => Ok(Some(node.clone())),
-        }
+        env.find_node(SpannedName::new((&**node).into(), span))
+            .map(Some)
     }));
+
+    if cli.warnings != WarningOption::Off {
+        let has_warnings = !warnings.is_empty();
+        for warning in warnings {
+            eprintln!("{}: {warning}", "warning".yellow().bold());
+        }
+        if cli.warnings == WarningOption::Error && has_warnings {
+            eprintln!(
+                "{}: -Werror specified and warnings are present",
+                "error".red().bold()
+            );
+            std::process::exit(ERR_GENERAL);
+        }
+    }
 
     if cli.verbose && !cli.type_only {
         eprintln!("--Typed AST:--");
@@ -99,10 +117,10 @@ fn main() {
     let compiled_ast = typed_ast.compile();
 
     let compiled_ast = if let Some(main_node) = &main_node {
-        let compiled_main_node = generate_main(main_node);
-        quote! { #compiled_ast #compiled_main_node }
+        let simulation = rust::generate_simulation(main_node);
+        quote! { #compiled_ast #simulation }
     } else {
-        compiled_ast
+        compiled_ast.to_token_stream()
     };
 
     if let Some(output) = &cli.output {

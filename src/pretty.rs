@@ -1,21 +1,9 @@
 use std::fmt::Display;
 
 use crate::ast::{
-    BinOp, Ident, Literal, NodeSignature, SpannedIdent, TypedEquation, TypedExpr, TypedExprVariant,
-    TypedFile, TypedNode, UnOp, Var,
+    BinOp, ClockedExpr, ClockedVar, Equation, Expr, ExprKind, FileAst, Literal, Node, NodeItem,
+    Spanned, TypedExpr, UnOp, UntypedExpr, Var,
 };
-
-impl Display for Ident {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        Display::fmt(&**self, f)
-    }
-}
-
-impl Display for SpannedIdent<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        Display::fmt(self.ident(), f)
-    }
-}
 
 impl Display for Literal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -33,6 +21,7 @@ impl Display for UnOp {
             Self::Minus => write!(f, "-"),
             Self::Not => write!(f, "not "),
             Self::Pre => write!(f, "pre "),
+            Self::PrimCast(_) => unreachable!(),
         }
     }
 }
@@ -60,7 +49,10 @@ impl Display for BinOp {
     }
 }
 
-impl Display for TypedExprVariant<'_> {
+impl<Expr> Display for ExprKind<'_, Expr>
+where
+    Expr: Display,
+{
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Ident(ident) => write!(f, "{ident}"),
@@ -68,7 +60,7 @@ impl Display for TypedExprVariant<'_> {
             Self::IfThenElse(cond, if_true, if_false) => {
                 write!(f, "if {cond} then {if_true} else {if_false}")
             }
-            Self::NodeApp(name, args) | Self::BuiltinCall(name, _, args) => {
+            Self::NodeApp(name, args) => {
                 write!(f, "{name}(")?;
                 write!(
                     f,
@@ -80,9 +72,13 @@ impl Display for TypedExprVariant<'_> {
                 )?;
                 write!(f, ")")
             }
+            Self::Merge(clock, if_true, if_false) => {
+                write!(f, "merge {clock} (true -> {if_true}) (false -> {if_false})")
+            }
             Self::When(value, clock, expr) => {
                 write!(f, "{expr} when {value}({clock})")
             }
+            Self::UnOp(op, expr) if matches!(**op, UnOp::PrimCast(_)) => write!(f, "{op}({expr})"),
             Self::UnOp(op, expr) => {
                 write!(f, "{op}{expr}")
             }
@@ -101,18 +97,30 @@ impl Display for TypedExprVariant<'_> {
     }
 }
 
-impl Display for TypedExpr<'_> {
+impl Display for UntypedExpr<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        Display::fmt(self.variant(), f)
+        Display::fmt(self.kind(), f)
     }
 }
 
-impl Display for TypedEquation<'_> {
+impl Display for TypedExpr<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if !self.reset_every().is_empty() {
-            writeln!(f, "reset")?;
-            write!(f, "\t")?;
-        }
+        Display::fmt(self.kind(), f)
+    }
+}
+
+impl Display for ClockedExpr<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        Display::fmt(self.kind(), f)
+    }
+}
+
+impl<Expr> Equation<'_, Expr>
+where
+    Expr: Display,
+{
+    fn fmt_indent(&self, f: &mut std::fmt::Formatter<'_>, indent: usize) -> std::fmt::Result {
+        write_indent(f, indent)?;
         if self.lvalues().len() > 1 {
             write!(f, "(")?;
         }
@@ -128,29 +136,72 @@ impl Display for TypedEquation<'_> {
             write!(f, ")")?;
         }
         writeln!(f, " = {};", self.expr())?;
-        if !self.reset_every().is_empty() {
-            writeln!(
-                f,
-                "every {};",
-                DisplayList {
-                    values: self.reset_every(),
-                    sep: " or "
-                }
-            )?;
-        }
         Ok(())
+    }
+}
+
+impl<Expr> Display for Equation<'_, Expr>
+where
+    Expr: Display,
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.fmt_indent(f, 0)
+    }
+}
+
+impl<Expr> NodeItem<'_, Expr>
+where
+    Expr: Display,
+{
+    fn fmt_indent(&self, f: &mut std::fmt::Formatter<'_>, indent: usize) -> std::fmt::Result {
+        match self {
+            Self::Equation(equation) => equation.fmt_indent(f, indent),
+            Self::ResetBlock { body, condition } => {
+                write_indent(f, indent)?;
+                writeln!(f, "reset")?;
+                for item in body {
+                    item.fmt_indent(f, indent + 1)?;
+                }
+
+                write_indent(f, indent)?;
+                writeln!(f, "every {condition}")?;
+                Ok(())
+            }
+        }
+    }
+}
+
+impl<Expr> Display for NodeItem<'_, Expr>
+where
+    Expr: Display,
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.fmt_indent(f, 0)
     }
 }
 
 impl Display for Var<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}: {}", self.name(), self.typ())
+        write!(f, "{}: {}", self.name(), self.typ())?;
+        if let Some(annot) = self.clock_annotation() {
+            write!(f, "on {}({})", annot.value, annot.clock)?;
+        }
+        Ok(())
+    }
+}
+impl Display for ClockedVar<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {} on {}", self.name(), self.typ(), self.clock())
     }
 }
 
-impl Display for NodeSignature<'_> {
+impl<Var, Expr> Display for Node<'_, Var, Expr>
+where
+    Var: Display,
+    Expr: Display,
+{
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
+        writeln!(
             f,
             "node {}({}) returns ({});",
             self.name(),
@@ -162,13 +213,7 @@ impl Display for NodeSignature<'_> {
                 values: self.output_args(),
                 sep: ";"
             }
-        )
-    }
-}
-
-impl Display for TypedNode<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        writeln!(f, "{}", self.signature())?;
+        )?;
         if !self.local_vars().is_empty() {
             writeln!(
                 f,
@@ -180,14 +225,17 @@ impl Display for TypedNode<'_> {
             )?;
         }
         writeln!(f, "let")?;
-        for eq in self.equations() {
+        for eq in self.body() {
             write!(f, "{eq}")?;
         }
         writeln!(f, "tel")
     }
 }
 
-impl Display for TypedFile<'_> {
+impl<Node> Display for FileAst<Node>
+where
+    Node: Display,
+{
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         for node in self.nodes() {
             write!(f, "{node}\n")?;
@@ -211,4 +259,17 @@ impl<T: Display> Display for DisplayList<'_, T> {
         }
         Ok(())
     }
+}
+
+impl<T: Display> Display for Spanned<'_, T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.value())
+    }
+}
+
+fn write_indent(f: &mut std::fmt::Formatter<'_>, indent: usize) -> std::fmt::Result {
+    for _ in 0..indent {
+        write!(f, "  ")?;
+    }
+    Ok(())
 }

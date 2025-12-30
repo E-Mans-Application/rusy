@@ -3,12 +3,15 @@ use std::fmt::Display;
 use owo_colors::OwoColorize;
 use thiserror::Error;
 
-use crate::{ast::{ExprType, Span, SpannedIdent}, parser::Rule};
+use crate::{
+    ast::{ExprType, Span, Spannable, SpannedName},
+    parser::Rule,
+};
 
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub struct Error {
     variant: ErrorVariant,
-    hints: Vec<Error>,
+    hints: Vec<Self>,
 }
 
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
@@ -19,7 +22,7 @@ enum ErrorVariant {
 
 impl Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}: {}", "error".red().bold(), self.variant)?;
+        write!(f, "{}", self.variant)?;
         for hint in &self.hints {
             writeln!(f)?;
             writeln!(f)?;
@@ -63,9 +66,8 @@ impl Error {
         }
     }
 
-    pub fn unbound_variable(name: &SpannedIdent<'_>) -> Self {
-        let ident = name.ident();
-        Self::new(format!("unbound variable `{ident}`"), name.span())
+    pub fn unbound_variable(name: SpannedName<'_>) -> Self {
+        Self::new(format!("unbound variable `{name}`"), name.span())
     }
 
     pub fn wrong_type(expected: &ExprType, actual: &ExprType, span: Span<'_>) -> Self {
@@ -77,15 +79,43 @@ impl Error {
         )
     }
 
-    pub fn hint(mut self, message: impl Into<String>, span: Span<'_>) -> Self {
-        self.hints.push(Error::new(message, span));
+    pub fn group(mut self, hint: Self) -> Self {
+        self.hints.push(hint);
         self
     }
 
-    pub fn hint_unspanned(mut self, message: impl Into<String>) -> Self {
-        self.hints.push(Error::new_unspanned(message));
-        self
+    pub fn hint(self, message: impl Into<String>, span: Span<'_>) -> Self {
+        self.group(Error::new(message, span))
+    }
+
+    pub fn hint_unspanned(self, message: impl Into<String>) -> Self {
+        self.group(Error::new_unspanned(message))
     }
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+pub struct Warnings(Vec<Error>);
+
+impl Warnings {
+    pub fn new() -> Self {
+        Self(vec![])
+    }
+
+    pub fn emit(mut self, message: impl Into<String>, span: Span<'_>) -> Self {
+        self.0.push(Error::new(message, span));
+        self
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+impl IntoIterator for Warnings {
+    type IntoIter = std::vec::IntoIter<Error>;
+    type Item = Error;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
