@@ -6,6 +6,7 @@ use std::{
     rc::Rc,
 };
 
+use derive_more::From;
 use lasso::{Rodeo, Spur};
 
 use crate::ast::Spanned;
@@ -74,38 +75,26 @@ impl Display for Name {
 
 pub type SpannedName<'i> = Spanned<'i, Name>;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-pub enum IdentKind {
-    #[default]
-    Variable,
-    State,
-    Node,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, From)]
 pub enum Ident {
-    Name(Name, IdentKind),
-    Generated(u32, IdentKind),
+    #[from]
+    Name(Name),
+    Generated(u32),
 }
 
 impl Ident {
-    pub fn variable(name: Name) -> Self {
-        Self::Name(name, IdentKind::Variable)
-    }
-
-    pub fn fresh(kind: IdentKind) -> Self {
+    pub fn fresh() -> Self {
         let id = COUNTER.get();
         COUNTER.set(id + 1);
-        Self::Generated(id, kind)
+        Self::Generated(id)
     }
+}
 
-    pub fn fresh_var() -> Self {
-        Self::fresh(IdentKind::Variable)
-    }
-
-    pub fn kind(&self) -> IdentKind {
+impl Display for Ident {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Name(_, kind) | Self::Generated(_, kind) => *kind,
+            Self::Name(name) => write!(f, "{name}"),
+            Self::Generated(id) => write!(f, "gen@{id}"),
         }
     }
 }

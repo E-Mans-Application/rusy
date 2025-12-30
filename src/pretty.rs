@@ -3,6 +3,7 @@ use std::fmt::Display;
 use crate::ast::{
     BinOp, ClockedExpr, ClockedVar, Equation, Expr, ExprKind, FileAst, Literal, Node, NodeItem,
     Spanned, TypedExpr, UnOp, UntypedExpr, Var,
+    atomic::{Atom, AtomOrTuple, AtomicExpr, Flow, Flows},
 };
 
 impl Display for Literal {
@@ -22,6 +23,18 @@ impl Display for UnOp {
             Self::Not => write!(f, "not "),
             Self::Pre => write!(f, "pre "),
             Self::PrimCast(_) => unreachable!(),
+        }
+    }
+}
+
+impl UnOp {
+    fn print<E>(self, expr: E, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    where
+        E: Display,
+    {
+        match self {
+            Self::PrimCast(typ) => write!(f, "{typ}({expr})"),
+            _ => write!(f, "{self}{expr}"),
         }
     }
 }
@@ -78,10 +91,7 @@ where
             Self::When(value, clock, expr) => {
                 write!(f, "{expr} when {value}({clock})")
             }
-            Self::UnOp(op, expr) if matches!(**op, UnOp::PrimCast(_)) => write!(f, "{op}({expr})"),
-            Self::UnOp(op, expr) => {
-                write!(f, "{op}{expr}")
-            }
+            Self::UnOp(op, expr) => op.print(expr, f),
             Self::BinOp(op, lhs, rhs) => write!(f, "({lhs} {op} {rhs})"),
             Self::Tuple(tuple) => {
                 write!(
@@ -226,7 +236,7 @@ where
         }
         writeln!(f, "let")?;
         for eq in self.body() {
-            write!(f, "{eq}")?;
+            eq.fmt_indent(f, 1)?;
         }
         writeln!(f, "tel")
     }
@@ -239,6 +249,91 @@ where
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         for node in self.nodes() {
             write!(f, "{node}\n")?;
+        }
+        Ok(())
+    }
+}
+
+impl<Ident> Display for Atom<Ident>
+where
+    Ident: Display,
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Ident(ident) => write!(f, "{ident}"),
+            Self::Literal(lit) => write!(f, "{lit}"),
+        }
+    }
+}
+
+impl<Ident> Display for AtomOrTuple<Ident>
+where
+    Ident: Display,
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Atom(atom) => write!(f, "{atom}"),
+            Self::Tuple(tuple) => write!(
+                f,
+                "({})",
+                DisplayList {
+                    values: tuple,
+                    sep: ", "
+                }
+            ),
+        }
+    }
+}
+
+impl Display for AtomicExpr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Atom(atom) => write!(f, "{atom}"),
+            Self::NodeApp(name, _, args) => write!(
+                f,
+                "{name}({})",
+                DisplayList {
+                    values: args.as_slice(),
+                    sep: ", "
+                }
+            ),
+            Self::Pre(None, atom) => write!(f, "pre {atom}"),
+            Self::Pre(Some(init), atom) => write!(f, "{init} fby {atom}"),
+            Self::UnOp(op, expr) => op.print(expr, f),
+            Self::BinOp(op, lhs, rhs) => write!(f, "{lhs} {op} {rhs}"),
+            Self::Arrow(init, then) => {
+                write!(f, "{init} -> {then}")
+            }
+            Self::Mux(cond, if_true, if_false) => {
+                write!(f, "if {cond} then {if_true} else {if_false}")
+            }
+        }
+    }
+}
+
+impl Display for Flow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.reset_condition().is_some() {
+            write!(f, "reset ")?;
+        }
+        let lvalues = self
+            .lvalues()
+            .iter()
+            .map(|(var, _)| var.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        write!(f, "let {lvalues} = {};", self.expr())?;
+        if let Some(cond) = self.reset_condition() {
+            write!(f, " every {cond};")?;
+        }
+        Ok(())
+    }
+}
+
+impl Display for Flows {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for flow in self {
+            writeln!(f, "{flow}")?;
         }
         Ok(())
     }

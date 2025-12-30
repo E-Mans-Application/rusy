@@ -1,7 +1,7 @@
 use proc_macro2 as pm2;
 use quote::{ToTokens, quote};
 
-use crate::ast::{Arg, Ident, NodeSignature, VarType, imperative::ImpNode};
+use crate::ast::{Arg, NodeSignature, VarType, imperative::ImpNode};
 
 impl ToTokens for Arg<'_> {
     fn to_tokens(&self, tokens: &mut proc_macro2::TokenStream) {
@@ -33,7 +33,7 @@ pub fn generate_simulation(main_node: &NodeSignature<'_>) -> pm2::TokenStream {
             VarType::Bool => (var.name(), quote! { inputs.parse_bool() }),
         })
         .map(|(name, expr)| {
-            let name = Ident::variable(*name);
+            let name = name.prefixed_var_name();
             quote! {
                 let #name = loop {
                     match #expr {
@@ -51,7 +51,7 @@ pub fn generate_simulation(main_node: &NodeSignature<'_>) -> pm2::TokenStream {
 
     quote! {
 
-        pub fn main() {
+        pub fn main() {let r#for = k;
             let mut inputs = InputStream::new();
             let mut node = #node_name::new();
             let is_terminal = inputs.is_terminal();

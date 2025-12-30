@@ -18,7 +18,7 @@ LE     =  { "<=" }
 NEQ    =  { "<>" }
 AND    = @{ "and" ~ SEPARATOR }
 OR     = @{ "or" ~ SEPARATOR }
-MOD    = @{ "mod" ~ SEPARATOR }
+MOD    = @{ "%" | ("mod" ~ SEPARATOR) }
 FBY    = @{ "fby" ~ SEPARATOR }
 PRE    = @{ "pre" ~ SEPARATOR }
 NOT    = @{ "not" ~ SEPARATOR }
@@ -92,7 +92,7 @@ when_clause  = { WHEN ~ clock_expr | WHENOT ~ ident }
 
 merge_branch_named   = { (LIT_TRUE | LIT_FALSE) ~ ARROW ~ expr }
 merge_branch_unnamed = { !((LIT_TRUE | LIT_FALSE) ~ ARROW) ~ expr }
-merge_branches       = { (LPAREN ~ merge_branch_named ~ RPAREN){2} | (LPAREN ~ merge_branch_unnamed ~ RPAREN){2} }
+merge_branches       = { (LPAREN ~ merge_branch_named ~ RPAREN){2} | merge_branch_unnamed{2} }
 merge_expr           = { MERGE ~ ident ~ merge_branches }
 
 expr_atom   = _{
@@ -136,4 +136,4 @@ file = { SOI ~ node* ~ EOI }
 NEWLINE    = _{ "\r\n" | "\n" }
 WHITESPACE = _{ " " | "\t" | NEWLINE }
 SEPARATOR  = _{ &EOI | !(ASCII_ALPHANUMERIC | "_") }
-COMMENT    = _{ ("/*" ~ (!"*/" ~ ANY)* ~ "*/") | ("--" ~ (!NEWLINE ~ ANY)* ~ NEWLINE) }
+COMMENT    = _{ ("/*" ~ (!"*/" ~ ANY)* ~ "*/") | ("(*" ~ (!"*)" ~ ANY)* ~ "*)") | ("--" ~ (!NEWLINE ~ ANY)* ~ NEWLINE) }

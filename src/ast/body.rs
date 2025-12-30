@@ -42,12 +42,12 @@ pub enum Literal {
     LitFloat(f64),
 }
 
-impl PartialOrd for Literal {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        match (self, other) {
-            (Self::LitInt(lhs), Self::LitInt(rhs)) => Some(lhs.cmp(rhs)),
-            (Self::LitFloat(lhs), Self::LitFloat(rhs)) => lhs.partial_cmp(rhs),
-            _ => None,
+impl Literal {
+    pub fn typ(self) -> VarType {
+        match self {
+            Self::LitBool(_) => VarType::Bool,
+            Self::LitInt(_) => VarType::Int,
+            Self::LitFloat(_) => VarType::Float,
         }
     }
 }

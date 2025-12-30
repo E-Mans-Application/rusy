@@ -3,12 +3,12 @@ use std::collections::VecDeque;
 use crate::ast::atomic::{AtomicExpr, AtomicFile, AtomicNode, Flow, Flows};
 
 impl Flow {
-    fn is_pre_update(&self) -> bool {
-        // FIXME(hack) - use IdentKind instead?
-        matches!(self.expr(), AtomicExpr::Pre(_))
+    pub fn is_pre_update(&self) -> bool {
+        matches!(self.expr(), AtomicExpr::Pre(_, _))
     }
 }
 
+#[derive(Clone, Debug)]
 struct Graph {
     dependencies: Vec<Vec<usize>>,
     dependents: Vec<Vec<usize>>,
@@ -75,6 +75,7 @@ impl Flows {
                 }
             }
         }
+
         assert_eq!(scheduled.len(), self.len(), "causality violation");
 
         scheduled

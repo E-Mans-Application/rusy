@@ -95,109 +95,27 @@ where
     }
 }
 
-pub fn map_fold<I, S, F, T>(iter: I, init: S, f: F) -> MapFold<I::IntoIter, S, F>
+pub fn collect_one_or_many<R, T, I, C, O, M>(iter: I, one: O, many: M) -> R
 where
-    I: IntoIterator,
-    F: FnMut(S, I::Item) -> (S, T),
+    I: IntoIterator<Item = T>,
+    O: FnOnce(T) -> R,
+    M: FnOnce(C) -> R,
+    Vec<T>: Into<C>,
 {
-    MapFold {
-        state: Some(init),
-        f,
-        iter: iter.into_iter(),
-    }
-}
-
-pub struct MapFold<I, S, F> {
-    state: Option<S>,
-    f: F,
-    iter: I,
-}
-
-impl<I, S, F, T> Iterator for MapFold<I, S, F>
-where
-    I: Iterator,
-    F: FnMut(S, I::Item) -> (S, T),
-{
-    type Item = T;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let item = self.iter.next()?;
-        let (state, element) = (self.f)(self.state.take().unwrap(), item);
-        self.state = Some(state);
-        Some(element)
-    }
-}
-impl<I, S, F, T> MapFold<I, S, F>
-where
-    I: Iterator,
-    F: FnMut(S, I::Item) -> (S, T),
-{
-    pub fn consume_with<M, U>(mut self, f: M) -> (S, U)
-    where
-        M: FnOnce(&mut Self) -> U,
-    {
-        let result = f(&mut self);
-        (self.state.unwrap(), result)
-    }
-    pub fn collect_with_state<C: FromIterator<T>>(self) -> (S, C) {
-        self.consume_with(|this| this.collect())
-    }
-}
-
-#[macro_export]
-macro_rules! one_or_many {
-   ($(#[$attr:meta])*
-   $v: vis enum $name:ident {
-        $(#[$one_attr:meta])*
-        $one: ident ($item: ty),
-        $(#[$many_attr:meta])*
-        $many: ident ($cont: ty),
-   }) => {
-        $(#[$attr])*
-        $v enum $name {
-            $(#[$one_attr])*
-            $one($item),
-            $(#[$many_attr])*
-            $many($cont)
+    let mut iter = iter.into_iter();
+    if let Some(first) = iter.next() {
+        if let Some(second) = iter.next() {
+            let mut vec = Vec::with_capacity(2 + iter.size_hint().0);
+            vec.push(first);
+            vec.push(second);
+            vec.extend(iter);
+            many(vec.into())
+        } else {
+            one(first)
         }
-
-        impl $name {
-            pub fn as_slice(&self) -> &[$item] {
-                match self {
-                    Self::$one(__element) => std::slice::from_ref(__element),
-                    Self::$many(__elements) => __elements,
-                }
-            }
-
-            pub fn iter(&self) -> std::slice::Iter<'_, $item> {
-                self.as_slice().iter()
-            }
-        }
-
-        impl FromIterator<$item> for $name {
-            fn from_iter<T: IntoIterator<Item = $item>>(iter: T) -> Self {
-                let mut iter = iter.into_iter();
-                if let Some(first) = iter.next() {
-                    if let Some(second) = iter.next() {
-                        let mut vec = Vec::with_capacity(2 + iter.size_hint().0);
-                        vec.push(first);
-                        vec.push(second);
-                        vec.extend(iter);
-                        Self::$many(vec.into())
-                    } else {
-                        Self::$one(first)
-                    }
-                } else {
-                    Self::$many(vec![].into())
-                }
-            }
-        }
-        impl<'a, E> FromIterator<&'a E> for $name where Self: FromIterator<E>, E: Copy {
-            fn from_iter<T: IntoIterator<Item = &'a E>>(iter: T) -> Self {
-                Self::from_iter(iter.into_iter().copied())
-            }
-        }
-    };
+    } else {
+        many(vec![].into())
+    }
 }
 
 #[derive(Debug)]

@@ -9,7 +9,7 @@ impl AtomicNode {
         let mut live = vec![false; self.flows().len()];
 
         for (output, _) in self.outputs() {
-            stack.push(self.flows().get_key(Ident::variable(*output)));
+            stack.push(self.flows().get_key(Ident::Name(*output)));
         }
 
         for (index, flow) in self.flows().iter().enumerate() {

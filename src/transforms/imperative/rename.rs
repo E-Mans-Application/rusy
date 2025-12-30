@@ -1,106 +1,137 @@
 use std::collections::HashMap;
 
+use indexmap::IndexMap;
+
 use crate::ast::{
-    Ident, IdentKind,
-    atomic::{Atom, AtomOrTuple},
-    imperative::{Block, ImpExpr, ImpFile, ImpNode, NodeBody, NodeState, Statement},
+    Ident, Name,
+    imperative::{
+        Block, IdentKind, ImpAtom, ImpAtomOrTuple, ImpExpr, ImpFile, ImpNode, NodeBody,
+        NodeFieldType, Statement, Target,
+    },
 };
 
 struct IdentSet {
-    nodes: HashMap<u32, usize>,
-    variables: HashMap<u32, usize>,
-    state: HashMap<u32, usize>,
+    names: HashMap<Target<Ident>, Name>,
+    node_counter: usize,
+    state_counter: usize,
+    var_counter: usize,
 }
 
 impl IdentSet {
     pub fn new() -> Self {
         Self {
-            nodes: HashMap::new(),
-            variables: HashMap::new(),
-            state: HashMap::new(),
+            names: HashMap::new(),
+            node_counter: 0,
+            state_counter: 0,
+            var_counter: 0,
         }
     }
 
-    fn resolve_id(id: u32, map: &mut HashMap<u32, usize>) -> usize {
-        let l = map.len();
-        *map.entry(id).or_insert(l)
-    }
-
-    pub fn resolve(&mut self, ident: Ident) -> Ident {
-        match ident {
-            Ident::Name(name, IdentKind::Variable) => Ident::variable(format!("v_{name}").into()),
-            Ident::Generated(id, IdentKind::Variable) => {
-                let id = Self::resolve_id(id, &mut self.variables);
-                Ident::variable(format!("tmp_{id}").into())
-            }
-            Ident::Name(_, _) => unreachable!("already renamed"),
-            Ident::Generated(id, IdentKind::Node) => {
-                let id = Self::resolve_id(id, &mut self.nodes);
-                Ident::Name(format!("n_{id}").into(), IdentKind::Node)
-            }
-            Ident::Generated(id, IdentKind::State) => {
-                let id = Self::resolve_id(id, &mut self.state);
-                Ident::Name(format!("s_{id}").into(), IdentKind::State)
-            }
+    pub fn resolve(&mut self, ident: Ident, kind: IdentKind) -> Name {
+        if let Some(name) = self.names.get(&Target::new(ident, kind)) {
+            return *name;
         }
+
+        let name = match kind {
+            IdentKind::Variable => match ident {
+                Ident::Name(name) => name.prefixed_var_name(),
+                Ident::Generated(_) => {
+                    self.var_counter += 1;
+
+                    format!("tmp_{}", self.var_counter - 1).into()
+                }
+            },
+            IdentKind::State => match ident {
+                Ident::Name(name) => format!("mem_{name}").into(),
+                Ident::Generated(_) => {
+                    self.state_counter += 1;
+                    format!("s_{}", self.state_counter - 1).into()
+                }
+            },
+            IdentKind::Node => match ident {
+                Ident::Name(_) => unreachable!(),
+                Ident::Generated(_) => {
+                    self.node_counter += 1;
+                    format!("n_{}", self.node_counter - 1).into()
+                }
+            },
+        };
+
+        self.names.insert(Target::new(ident, kind), name);
+        name
+    }
+}
+
+impl Name {
+    pub fn prefixed_var_name(self) -> Self {
+        format!("v_{self}").into()
     }
 }
 
 impl Ident {
-    fn rename(self, set: &mut IdentSet) -> Self {
-        set.resolve(self)
+    fn rename(self, kind: IdentKind, set: &mut IdentSet) -> Name {
+        set.resolve(self, kind)
     }
 }
 
-impl Atom {
-    fn rename(self, set: &mut IdentSet) -> Self {
+impl Target<Ident> {
+    fn rename(self, set: &mut IdentSet) -> Target<Name> {
+        let new_name = set.resolve(self.name(), self.kind());
+        Target::new(new_name, self.kind())
+    }
+}
+
+impl ImpAtom<Ident> {
+    fn rename(self, set: &mut IdentSet) -> ImpAtom<Name> {
         match self {
-            Self::Literal(lit) => Self::Literal(lit),
-            Self::Ident(ident) => Self::Ident(ident.rename(set)),
+            Self::Literal(lit) => ImpAtom::Literal(lit),
+            Self::Ident(ident) => ImpAtom::Ident(ident.rename(set)),
         }
     }
 }
 
-impl AtomOrTuple {
-    fn rename(&self, set: &mut IdentSet) -> Self {
+impl ImpAtomOrTuple<Ident> {
+    fn rename(&self, set: &mut IdentSet) -> ImpAtomOrTuple<Name> {
         self.iter().map(|atom| atom.rename(set)).collect()
     }
 }
 
-impl ImpExpr {
-    fn rename(&self, set: &mut IdentSet) -> Self {
+impl ImpExpr<Ident> {
+    fn rename(&self, set: &mut IdentSet) -> ImpExpr<Name> {
         match self {
             Self::Atom(atom) => atom.rename(set).into(),
-            Self::NodeUpdate(state, args) => Self::NodeUpdate(state.rename(set), args.rename(set)),
-            Self::UnOp(op, expr) => Self::UnOp(*op, expr.rename(set)),
-            Self::BinOp(op, lhs, rhs) => Self::BinOp(*op, lhs.rename(set), rhs.rename(set)),
+            Self::NodeUpdate(state, args) => {
+                ImpExpr::NodeUpdate(state.rename(IdentKind::Node, set), args.rename(set))
+            }
+            Self::UnOp(op, expr) => ImpExpr::UnOp(*op, expr.rename(set)),
+            Self::BinOp(op, lhs, rhs) => ImpExpr::BinOp(*op, lhs.rename(set), rhs.rename(set)),
             Self::IfThenElse(cond, if_true, if_false) => {
-                Self::IfThenElse(cond.rename(set), if_true.rename(set), if_false.rename(set))
+                ImpExpr::IfThenElse(cond.rename(set), if_true.rename(set), if_false.rename(set))
             }
         }
     }
 }
 
-impl Statement {
-    fn rename(&self, set: &mut IdentSet) -> Self {
+impl Statement<Ident> {
+    fn rename(&self, set: &mut IdentSet) -> Statement<Name> {
         match self {
             Self::Decl(vars, init) => {
                 let vars = vars
                     .iter()
-                    .map(|(var, typ)| (var.rename(set), *typ))
+                    .map(|(var, typ)| (var.rename(IdentKind::Variable, set), *typ))
                     .collect();
                 let init = init.as_ref().map(|expr| expr.rename(set));
 
-                Self::Decl(vars, init)
+                Statement::Decl(vars, init)
             }
             Self::Assign(vars, expr) => {
                 let vars = vars
                     .iter()
                     .map(|(var, typ)| (var.rename(set), *typ))
                     .collect();
-                Self::Assign(vars, expr.rename(set))
+                Statement::Assign(vars, expr.rename(set))
             }
-            Self::NodeReset(state) => Self::NodeReset(state.rename(set)),
+            Self::NodeReset(state) => Statement::NodeReset(state.rename(IdentKind::Node, set)),
             Self::IfThenElse {
                 cond,
                 if_true,
@@ -110,19 +141,20 @@ impl Statement {
                 let if_true = if_true.rename(set);
                 let if_false = if_false.rename(set);
 
-                Self::IfThenElse {
+                Statement::IfThenElse {
                     cond,
                     if_true,
                     if_false,
                 }
             }
+            Self::Noop => Statement::Noop,
         }
     }
 }
 
-impl Block {
-    fn rename(&self, set: &mut IdentSet) -> Self {
-        Self::new(
+impl Block<Ident> {
+    fn rename(&self, set: &mut IdentSet) -> Block<Name> {
+        Block::new(
             self.statements
                 .iter()
                 .map(|stmt| stmt.rename(set))
@@ -131,51 +163,55 @@ impl Block {
     }
 }
 
-impl NodeState {
-    fn rename(&self, set: &mut IdentSet) -> Self {
-        let nodes = self
-            .nodes()
+impl NodeBody<Ident> {
+    fn rename_state(&self, set: &mut IdentSet) -> IndexMap<Name, NodeFieldType> {
+        self.state()
             .iter()
-            .map(|(name, state)| {
-                let name = match Ident::variable(*name).rename(set) {
-                    Ident::Name(name, IdentKind::Variable) => name,
-                    _ => unreachable!(),
-                };
-                (name, state.rename(set))
+            .map(|(name, field)| match field {
+                NodeFieldType::Node(_) => (name.rename(IdentKind::Node, set), *field),
+                NodeFieldType::State(_, _) => (name.rename(IdentKind::State, set), *field),
+            })
+            .collect()
+    }
+    fn rename(&self, set: &mut IdentSet) -> NodeBody<Name> {
+        let state = self.rename_state(set);
+        let step = self.step().rename(set);
+        NodeBody::new(step, state)
+    }
+}
+
+impl ImpNode<Ident> {
+    fn rename(&self) -> ImpNode<Name> {
+        let mut set = IdentSet::new();
+
+        let inputs = self
+            .inputs()
+            .iter()
+            .map(|(arg, typ)| {
+                (
+                    Ident::Name(*arg).rename(IdentKind::Variable, &mut set),
+                    *typ,
+                )
             })
             .collect();
 
-        let state = self
-            .state_fields()
+        let outputs = self
+            .outputs()
             .iter()
-            .map(|(name, typ, init)| (name.rename(set), *typ, *init))
+            .map(|(var, typ)| {
+                (
+                    Target::new(Ident::Name(var.name()), var.kind()).rename(&mut set),
+                    *typ,
+                )
+            })
             .collect();
 
-        Self::from_parts(nodes, state)
+        ImpNode::new(self.name(), inputs, outputs, self.body().rename(&mut set))
     }
 }
 
-impl NodeBody {
-    fn rename(&self, set: &mut IdentSet) -> Self {
-        let state = self.state().rename(set);
-        let step = self.step().rename(set);
-        Self::new(step, state)
-    }
-}
-
-impl ImpNode {
-    fn rename(&self) -> Self {
-        Self::new(
-            self.name(),
-            self.inputs().to_vec(),
-            self.outputs().to_vec(),
-            self.body().rename(&mut IdentSet::new()),
-        )
-    }
-}
-
-impl ImpFile {
-    pub(super) fn rename(&self) -> Self {
-        Self::new(self.nodes().iter().map(ImpNode::rename).collect())
+impl ImpFile<Ident> {
+    pub(super) fn rename(&self) -> ImpFile<Name> {
+        ImpFile::new(self.nodes().iter().map(ImpNode::rename).collect())
     }
 }

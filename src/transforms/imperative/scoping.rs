@@ -2,8 +2,10 @@ use std::collections::{HashMap, HashSet};
 
 use crate::{
     ast::{
-        Ident, IdentKind, Literal, VarType,
-        imperative::{Block, ImpExpr, ImpFile, ImpNode, NodeBody, Statement},
+        Ident, Literal, VarType,
+        imperative::{
+            Block, IdentKind, ImpAtom, ImpExpr, ImpFile, ImpNode, NodeBody, Statement, Target,
+        },
     },
     transforms::Dependencies,
 };
@@ -18,29 +20,43 @@ impl VarType {
     }
 }
 
-impl ImpExpr {
+impl Dependencies {
+    fn insert_target(&mut self, target: Target<Ident>) {
+        if target.kind() == IdentKind::Variable {
+            self.insert(target.name());
+        }
+    }
+
+    fn insert_imp_atom(&mut self, atom: ImpAtom<Ident>) {
+        if let ImpAtom::Ident(ident) = atom {
+            self.insert_target(ident);
+        }
+    }
+}
+
+impl ImpExpr<Ident> {
     pub(super) fn dependencies(&self) -> Dependencies {
         let mut deps = Dependencies::new();
         match self {
-            Self::Atom(atom) => deps.insert_atom(*atom),
+            Self::Atom(atom) => deps.insert_imp_atom(*atom),
             Self::NodeUpdate(_, args) => {
                 for arg in args {
-                    deps.insert_atom(*arg);
+                    deps.insert_imp_atom(*arg);
                 }
             }
-            Self::UnOp(_, expr) => deps.insert_atom(*expr),
+            Self::UnOp(_, expr) => deps.insert_imp_atom(*expr),
             Self::BinOp(_, lhs, rhs) => {
                 for atom in lhs {
-                    deps.insert_atom(*atom);
+                    deps.insert_imp_atom(*atom);
                 }
                 for atom in rhs {
-                    deps.insert_atom(*atom);
+                    deps.insert_imp_atom(*atom);
                 }
             }
             Self::IfThenElse(cond, if_true, if_false) => {
-                deps.insert(*cond);
-                deps.insert_atom(*if_true);
-                deps.insert_atom(*if_false);
+                deps.insert_target(*cond);
+                deps.insert_imp_atom(*if_true);
+                deps.insert_imp_atom(*if_false);
             }
         }
         deps
@@ -48,16 +64,23 @@ impl ImpExpr {
 }
 
 struct AnalyzeResult {
-    new_block: Block,
+    new_block: Block<Ident>,
     live: HashSet<Ident>,
     types: HashMap<Ident, VarType>,
 }
 
-impl Block {
+impl Block<Ident> {
     fn scope(&self, live_after: &HashSet<Ident>) -> AnalyzeResult {
         let mut new_stmts = Vec::with_capacity(self.statements.len());
         let mut live_within = live_after.clone();
         let mut types = HashMap::new();
+
+        // FIXME hack to force outputs to be defined in the local scope
+        if let Some(ret) = &self.returns {
+            for dep in ret {
+                live_within.insert(Ident::Name(*dep));
+            }
+        }
 
         for stmt in self.statements.iter().rev() {
             match stmt {
@@ -65,24 +88,23 @@ impl Block {
                     let mut decls = vec![];
                     for (var, typ) in names {
                         if var.kind() == IdentKind::Variable {
-                            live_within.remove(var);
-                            if !live_after.contains(var) {
-                                decls.push((*var, *typ));
+                            let var_name = var.name();
+                            live_within.remove(&var_name);
+                            if !live_after.contains(&var_name) {
+                                decls.push((var_name, *typ));
                             }
-                            types.insert(*var, *typ);
+                            types.insert(var_name, *typ);
                         }
                     }
                     for dep in expr.dependencies() {
-                        if dep.kind() == IdentKind::Variable {
-                            live_within.insert(dep);
-                        }
+                        live_within.insert(dep);
                     }
 
                     if decls.len() == names.len() {
                         new_stmts.push(Statement::Decl(decls, Some(expr.clone())));
                     } else {
-                        new_stmts.push(Statement::Decl(decls, None));
                         new_stmts.push(Statement::Assign(names.clone(), expr.clone()));
+                        new_stmts.push(Statement::Decl(decls, None));
                     }
                 }
 
@@ -110,8 +132,10 @@ impl Block {
 
                         if assigned_in_true || assigned_in_false {
                             let typ = types[var];
-                            let dummy_assign =
-                                Statement::Assign(vec![(*var, typ)], typ.default_value().into());
+                            let dummy_assign = Statement::Assign(
+                                vec![(Target::variable(*var), typ)],
+                                typ.default_value().into(),
+                            );
                             if !assigned_in_false {
                                 analyse_if_false.new_block.insert(dummy_assign);
                             } else if !assigned_in_true {
@@ -133,7 +157,7 @@ impl Block {
                     }
                     live_within.extend(new_vars);
                 }
-                Statement::NodeReset(_) => (),
+                Statement::NodeReset(_) | Statement::Noop => (),
                 Statement::Decl(_, _) => unreachable!(),
             }
         }
@@ -147,11 +171,9 @@ impl Block {
     }
 }
 
-impl ImpNode {
+impl ImpNode<Ident> {
     fn scope(&self) -> Self {
-        let live = HashSet::from_iter(self.outputs().iter().map(|(var, _)| Ident::variable(*var)));
-
-        let AnalyzeResult { new_block, .. } = self.body().step().scope(&live);
+        let AnalyzeResult { new_block, .. } = self.body().step().scope(&HashSet::new());
 
         Self::new(
             self.name(),
@@ -162,7 +184,7 @@ impl ImpNode {
     }
 }
 
-impl ImpFile {
+impl ImpFile<Ident> {
     pub(super) fn scope(&self) -> Self {
         Self::new(self.nodes().iter().map(ImpNode::scope).collect())
     }

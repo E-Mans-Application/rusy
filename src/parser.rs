@@ -116,7 +116,7 @@ impl<'i> Parse<'i> for UntypedExpr<'i> {
         }
 
         fn parse_merge(input: Pair<'_, Rule>) -> Result<UntypedExprKind<'_>> {
-            match_inner!(input = [Rule::ident as ident, Rule::merge_branches as branches] => {
+            match_inner!(input = [Rule::MERGE, Rule::ident as ident, Rule::merge_branches as branches] => {
                 let clock = SpannedName::parse(ident)?;
                 let MergeBranches { if_true, if_false } = MergeBranches::parse(branches)?;
                 Ok(ExprKind::merge(clock, if_true, if_false))
@@ -258,8 +258,8 @@ impl<'i> Parse<'i> for MergeBranches<'i> {
             match branch1.as_rule() {
                 Rule::merge_branch_named => Self::parse_named(branch1, branch2),
                 Rule::merge_branch_unnamed => {
-                    let if_true = UntypedExpr::parse(branch1)?;
-                    let if_false = UntypedExpr::parse(branch2)?;
+                    let if_true = UntypedExpr::parse(branch1.into_inner().next().unwrap())?;
+                    let if_false = UntypedExpr::parse(branch2.into_inner().next().unwrap())?;
                     Ok(Self{if_true, if_false})
                 }
                 _ => unreachable!(),

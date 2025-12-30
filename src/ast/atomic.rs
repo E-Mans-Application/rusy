@@ -7,40 +7,49 @@ use derive_more::From;
 
 use crate::{
     ast::{BinOp, Clock, ExprType, Ident, Literal, Name, UnOp, VarType},
-    one_or_many,
-    utils::IterOneOrMany,
+    utils::{IterOneOrMany, collect_one_or_many},
 };
 
 #[derive(Clone, Copy, Debug, From, PartialEq)]
-pub enum Atom {
+pub enum Atom<Ident> {
     #[from]
     Literal(Literal),
-    #[from(forward)]
     Ident(Ident),
 }
 
-one_or_many! {
-    #[derive(Clone, Debug, From, PartialEq)]
-    pub enum AtomOrTuple {
-        #[from(forward)]
-        Atom(Atom),
-        #[from]
-        Tuple(Vec<Atom>),
+#[derive(Clone, Debug, From, PartialEq)]
+pub enum AtomOrTuple<Ident> {
+    #[from]
+    Atom(Atom<Ident>),
+    #[from]
+    Tuple(Vec<Atom<Ident>>),
+}
+
+impl<Ident> AtomOrTuple<Ident> {
+    pub fn as_slice(&self) -> &[Atom<Ident>] {
+        match self {
+            Self::Atom(atom) => std::slice::from_ref(atom),
+            Self::Tuple(tuple) => tuple,
+        }
+    }
+
+    pub fn iter(&self) -> std::slice::Iter<'_, Atom<Ident>> {
+        self.as_slice().iter()
     }
 }
 
-impl<'a> IntoIterator for &'a AtomOrTuple {
-    type IntoIter = std::slice::Iter<'a, Atom>;
-    type Item = &'a Atom;
+impl<'a, Ident> IntoIterator for &'a AtomOrTuple<Ident> {
+    type IntoIter = std::slice::Iter<'a, Atom<Ident>>;
+    type Item = &'a Atom<Ident>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }
 }
 
-impl IntoIterator for AtomOrTuple {
-    type IntoIter = IterOneOrMany<Atom>;
-    type Item = Atom;
+impl<Ident> IntoIterator for AtomOrTuple<Ident> {
+    type IntoIter = IterOneOrMany<Atom<Ident>>;
+    type Item = Atom<Ident>;
 
     fn into_iter(self) -> Self::IntoIter {
         match self {
@@ -50,19 +59,25 @@ impl IntoIterator for AtomOrTuple {
     }
 }
 
+impl<Ident> FromIterator<Atom<Ident>> for AtomOrTuple<Ident> {
+    fn from_iter<T: IntoIterator<Item = Atom<Ident>>>(iter: T) -> Self {
+        collect_one_or_many(iter, Self::Atom, Self::Tuple)
+    }
+}
+
 #[derive(Clone, Debug, From, PartialEq)]
 pub enum AtomicExpr {
     #[from(forward)]
-    Atom(Atom),
+    Atom(Atom<Ident>),
     /// State update
-    Pre(Ident),
+    Pre(Option<Literal>, Atom<Ident>),
     /// op must not be `pre`, this is handled by "Pre"
-    UnOp(UnOp, Atom),
+    UnOp(UnOp, Atom<Ident>),
     /// op must not be `->` or `fby`, they are handled by "Arrow"
-    BinOp(BinOp, AtomOrTuple, AtomOrTuple),
-    Arrow(Atom, Atom),
-    NodeApp(Name, ExprType, AtomOrTuple),
-    Mux(Ident, Atom, Atom),
+    BinOp(BinOp, AtomOrTuple<Ident>, AtomOrTuple<Ident>),
+    Arrow(Atom<Ident>, Atom<Ident>),
+    NodeApp(Name, ExprType, AtomOrTuple<Ident>),
+    Mux(Ident, Atom<Ident>, Atom<Ident>),
 }
 
 impl AtomicExpr {
@@ -82,15 +97,27 @@ impl AtomicExpr {
     }
 }
 
-one_or_many! {
-    #[derive(Clone, Debug, From, PartialEq)]
-    pub enum AtomicExprList {
-        #[from(forward)]
-        Expr(AtomicExpr),
-        #[from]
-        List(Vec<AtomicExpr>),
+#[derive(Clone, Debug, From, PartialEq)]
+pub enum AtomicExprList {
+    #[from(forward)]
+    Expr(AtomicExpr),
+    #[from]
+    List(Vec<AtomicExpr>),
+}
+
+impl AtomicExprList {
+    pub fn as_slice(&self) -> &[AtomicExpr] {
+        match self {
+            Self::Expr(expr) => std::slice::from_ref(expr),
+            Self::List(list) => list,
+        }
+    }
+
+    pub fn iter(&self) -> std::slice::Iter<'_, AtomicExpr> {
+        self.as_slice().iter()
     }
 }
+
 impl IntoIterator for AtomicExprList {
     type IntoIter = IterOneOrMany<AtomicExpr>;
     type Item = AtomicExpr;
@@ -103,11 +130,17 @@ impl IntoIterator for AtomicExprList {
     }
 }
 
+impl FromIterator<AtomicExpr> for AtomicExprList {
+    fn from_iter<T: IntoIterator<Item = AtomicExpr>>(iter: T) -> Self {
+        collect_one_or_many(iter, Self::Expr, Self::List)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Flow {
     variables: Vec<(Ident, VarType)>,
     expr: AtomicExpr,
-    reset: Option<Atom>,
+    reset: Option<Atom<Ident>>,
     clock: Clock,
 }
 
@@ -134,11 +167,11 @@ impl Flow {
         &self.clock
     }
 
-    pub fn reset_condition(&self) -> Option<Atom> {
+    pub fn reset_condition(&self) -> Option<Atom<Ident>> {
         self.reset
     }
 
-    pub fn with_reset_condition(self, condition: Atom) -> Self {
+    pub fn with_reset_condition(self, condition: Atom<Ident>) -> Self {
         if self.expr.is_resettable() {
             Self {
                 reset: Some(condition),

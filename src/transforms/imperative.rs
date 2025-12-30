@@ -1,169 +1,233 @@
+use indexmap::IndexMap;
+
 use crate::ast::{
-    Clock, Ident, IdentKind, Literal, VarType,
-    atomic::{Atom, AtomicExpr, AtomicFile, AtomicNode, Flow},
-    imperative::{Block, ImpExpr, ImpFile, ImpNode, NodeBody, NodeState, Statement},
+    Clock, Ident, Literal, Name, VarType,
+    atomic::{Atom, AtomOrTuple, AtomicExpr, AtomicFile, AtomicNode, Flow},
+    imperative::{
+        Block, IdentKind, ImpAtom, ImpAtomOrTuple, ImpExpr, ImpFile, ImpNode, NodeBody,
+        NodeFieldType, Statement, Target,
+    },
 };
 
 mod rename;
 mod scoping;
 
-impl Block {
-    pub(super) fn insert(&mut self, statement: Statement) {
-        match (statement, self.statements.last_mut()) {
-            (
-                Statement::IfThenElse {
-                    cond: c1,
-                    if_true: t1,
-                    if_false: f1,
-                },
-                Some(Statement::IfThenElse {
-                    cond: c2,
-                    if_true: t2,
-                    if_false: f2,
-                }),
-            ) if c1 == *c2 => {
-                t2.append(t1);
-                f2.append(f1);
-            }
-            (statement, _) => self.statements.push(statement),
-        }
-    }
-
-    pub(super) fn append(&mut self, other: Self) {
-        for stmt in other.statements {
-            self.insert(stmt);
-        }
-    }
+struct StateBuilder {
+    inner: IndexMap<Ident, NodeFieldType>,
 }
 
-impl NodeState {
-    pub fn make_reset_statements(&self) -> Block {
-        let mut block = Block::empty();
-        for (_, node) in self.nodes() {
-            block.insert(Statement::NodeReset(*node));
-        }
-        for (name, typ, reset) in self.state_fields() {
-            if let Some(reset) = reset {
-                block.insert(Statement::Assign(vec![(*name, *typ)], (*reset).into()));
+impl StateBuilder {
+    fn new(node: &AtomicNode) -> Self {
+        let mut inner = IndexMap::new();
+        for flow in node.flows() {
+            // FIXME
+            // The state for "pre" has to be created before the "imperative" pass, but this could be done in a cleaner way
+            match flow.expr() {
+                AtomicExpr::Pre(init, _) => {
+                    assert_eq!(flow.lvalues().len(), 1);
+                    let (var, typ) = flow.lvalues()[0];
+                    inner.insert(var, NodeFieldType::State(typ, *init));
+                }
+                _ => (),
             }
+        }
+        Self { inner }
+    }
+
+    pub fn new_node(&mut self, name: Name) -> Ident {
+        let ident = Ident::fresh();
+        self.inner.insert(ident, NodeFieldType::Node(name));
+        ident
+    }
+
+    pub fn new_field(&mut self, typ: VarType, init: Option<Literal>) -> Ident {
+        let ident = Ident::fresh();
+        self.inner.insert(ident, NodeFieldType::State(typ, init));
+        ident
+    }
+
+    pub fn resolve(&self, ident: Ident) -> Target<Ident> {
+        match self.inner.get(&ident) {
+            Some(NodeFieldType::State(_, _)) => Target::state(ident),
+            Some(NodeFieldType::Node(_)) => Target::node(ident),
+            None => Target::variable(ident),
+        }
+    }
+
+    pub fn build(self) -> IndexMap<Ident, NodeFieldType> {
+        self.inner
+    }
+
+    pub fn make_reset_statements(&self, offset: usize) -> Block<Ident>
+    where
+        Ident: Eq + Copy,
+    {
+        let mut block = Block::empty();
+        for (name, field) in &self.inner[offset..] {
+            block.insert(field.make_reset_statement(*name));
         }
 
         block
     }
+
+    pub fn len(&self) -> usize {
+        self.inner.len()
+    }
+}
+
+impl Ident {
+    fn resolve(self, env: &StateBuilder) -> Target<Ident> {
+        env.resolve(self)
+    }
+}
+
+impl Atom<Ident> {
+    fn resolve(self, env: &StateBuilder) -> ImpAtom<Ident> {
+        match self {
+            Self::Literal(lit) => ImpAtom::Literal(lit),
+            Self::Ident(ident) => ImpAtom::Ident(ident.resolve(env)),
+        }
+    }
+}
+
+impl AtomOrTuple<Ident> {
+    fn resolve(&self, env: &StateBuilder) -> ImpAtomOrTuple<Ident> {
+        self.iter().copied().map(|atom| atom.resolve(env)).collect()
+    }
 }
 
 impl AtomicExpr {
-    fn to_imperative(&self, env: &mut NodeState) -> ImpExpr {
+    fn to_imperative(&self, env: &mut StateBuilder) -> ImpExpr<Ident> {
         match self {
-            Self::Atom(atom) => ImpExpr::Atom(*atom),
-            Self::Pre(atom) => Atom::Ident(*atom).into(),
+            Self::Atom(atom) => ImpExpr::Atom(atom.resolve(env)),
+            Self::Pre(_, atom) => atom.resolve(env).into(),
             Self::NodeApp(name, _, args) => {
                 let state = env.new_node(*name);
-                ImpExpr::NodeUpdate(state, args.clone())
+                ImpExpr::NodeUpdate(state, args.resolve(env))
             }
-            Self::UnOp(op, expr) => ImpExpr::UnOp(*op, *expr),
-            Self::BinOp(op, lhs, rhs) => ImpExpr::BinOp(*op, lhs.clone(), rhs.clone()),
+            Self::UnOp(op, expr) => ImpExpr::UnOp(*op, expr.resolve(env)),
+            Self::BinOp(op, lhs, rhs) => ImpExpr::BinOp(*op, lhs.resolve(env), rhs.resolve(env)),
             Self::Arrow(init, then) => {
-                let state = env.new_state(VarType::Bool, Some(Literal::LitBool(true)));
-                ImpExpr::IfThenElse(state, *init, *then)
+                let state = env.new_field(VarType::Bool, Some(Literal::LitBool(true)));
+                ImpExpr::IfThenElse(Target::state(state), init.resolve(env), then.resolve(env))
             }
-            Self::Mux(cond, if_true, if_false) => ImpExpr::IfThenElse(*cond, *if_true, *if_false),
+
+            Self::Mux(cond, if_true, if_false) => ImpExpr::IfThenElse(
+                cond.resolve(env),
+                if_true.resolve(env),
+                if_false.resolve(env),
+            ),
         }
     }
 }
 
 impl Flow {
-    fn to_imperative(&self, acc: &mut Block, env: &mut NodeState) {
-        // FIXME
-        // The state for "pre" has to be created before the "imperative" pass, but this could be done in a cleaner way
-        for (var, typ) in self.lvalues() {
-            if var.kind() == IdentKind::State {
-                env.attach_state(*var, *typ, None);
-            }
-        }
-
-        let mut subenv = NodeState::new();
-        let expr = self.expr().to_imperative(&mut subenv);
+    fn to_imperative(&self, acc: &mut Block<Ident>, env: &mut StateBuilder) {
+        let offset = env.len();
+        let expr = self.expr().to_imperative(env);
 
         if let Some(rst) = self.reset_condition() {
+            let reset_stmts = env.make_reset_statements(offset);
             match rst {
-                Atom::Literal(Literal::LitBool(true)) => acc.append(subenv.make_reset_statements()),
+                Atom::Literal(Literal::LitBool(true)) => acc.append(reset_stmts),
                 Atom::Literal(Literal::LitBool(false)) => (),
                 Atom::Literal(_) => unreachable!(),
                 Atom::Ident(ident) => {
-                    acc.insert(self.clock().guarded(Statement::IfThenElse {
-                        cond: ident,
-                        if_true: subenv.make_reset_statements(),
-                        if_false: Block::empty(),
-                    }));
+                    acc.insert(self.clock().guarded(
+                        Statement::IfThenElse {
+                            cond: ident.resolve(env),
+                            if_true: reset_stmts,
+                            if_false: Block::empty(),
+                        },
+                        env,
+                    ));
                 }
             }
         }
+        let lvalues = self
+            .lvalues()
+            .iter()
+            .map(|(var, typ)| (var.resolve(env), *typ))
+            .collect::<Vec<_>>();
         let stmt = match expr {
             ImpExpr::IfThenElse(cond, if_true, if_false) => Statement::IfThenElse {
                 cond,
-                if_true: Block::new(vec![Statement::Assign(
-                    self.lvalues().to_vec(),
-                    if_true.into(),
-                )]),
-                if_false: Block::new(vec![Statement::Assign(
-                    self.lvalues().to_vec(),
-                    if_false.into(),
-                )]),
+                if_true: Block::new(vec![Statement::Assign(lvalues.clone(), if_true.into())]),
+                if_false: Block::new(vec![Statement::Assign(lvalues, if_false.into())]),
             },
-            expr => Statement::Assign(self.lvalues().to_vec(), expr),
+            expr => Statement::Assign(lvalues, expr),
         };
 
-        env.merge(subenv);
-        acc.insert(self.clock().guarded(stmt));
+        acc.insert(self.clock().guarded(stmt, env));
     }
 }
 
 impl Clock {
-    fn guarded(&self, stmt: Statement) -> Statement {
+    fn guarded(&self, stmt: Statement<Ident>, env: &mut StateBuilder) -> Statement<Ident> {
         if self.is_empty() {
             stmt
         } else {
             let (c, val) = self.last().unwrap();
+            let c = Ident::Name(*c).resolve(env);
             let parent = self.parent().unwrap();
 
             let stmt = if *val {
                 Statement::IfThenElse {
-                    cond: Ident::variable(*c),
+                    cond: c,
                     if_true: Block::new(vec![stmt]),
                     if_false: Block::empty(),
                 }
             } else {
                 Statement::IfThenElse {
-                    cond: Ident::variable(*c),
+                    cond: c,
                     if_true: Block::empty(),
                     if_false: Block::new(vec![stmt]),
                 }
             };
 
-            parent.guarded(stmt)
+            parent.guarded(stmt, env)
         }
     }
 }
 
 impl AtomicNode {
-    fn to_imperative(&self) -> ImpNode {
-        let mut env = NodeState::new();
+    fn to_imperative(&self) -> ImpNode<Ident> {
+        let mut env = StateBuilder::new(self);
         let mut stmts = Block::empty();
         for flow in self.flows() {
             flow.to_imperative(&mut stmts, &mut env);
         }
+        let outputs = self
+            .outputs()
+            .iter()
+            .map(|(var, typ)| {
+                let kind = if env.inner.contains_key(&Ident::Name(*var)) {
+                    IdentKind::State
+                } else {
+                    IdentKind::Variable
+                };
+                (Target::new(*var, kind), *typ)
+            })
+            .collect::<Vec<_>>();
+
+        // FIXME (see scoping.rs)
+        let rets = outputs
+            .iter()
+            .filter_map(|(var, _)| (var.kind() == IdentKind::Variable).then(|| var.name()))
+            .collect();
+        stmts.returns = Some(rets);
+
         ImpNode::new(
             self.name(),
             self.inputs().to_vec(),
-            self.outputs().to_vec(),
-            NodeBody::new(stmts, env),
+            outputs,
+            NodeBody::new(stmts, env.build()),
         )
     }
 }
 
 impl AtomicFile {
-    pub(super) fn to_imperative(&self) -> ImpFile {
+    pub(super) fn to_imperative(&self) -> ImpFile<Name> {
         let file = ImpFile::new(self.nodes().iter().map(AtomicNode::to_imperative).collect());
         let file = file.scope();
         let file = file.rename();

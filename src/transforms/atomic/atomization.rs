@@ -1,7 +1,10 @@
-use crate::ast::{
-    BinOp, Clock, ClockedEquation, ClockedExpr, ClockedExprKind, ClockedFile, ClockedNode,
-    ClockedNodeItem, ExprType, Ident, IdentKind, Literal, UnOp, VarType,
-    atomic::{Atom, AtomOrTuple, AtomicExpr, AtomicExprList, AtomicFile, AtomicNode, Flow, Flows},
+use crate::{
+    ast::{
+        BinOp, Clock, ClockedEquation, ClockedExpr, ClockedExprKind, ClockedFile, ClockedNode,
+        ClockedNodeItem, ExprType, Ident, Literal, UnOp, VarType,
+        atomic::{AtomicExpr, AtomicExprList, AtomicFile, AtomicNode, Flow, Flows},
+    },
+    transforms::atomic::{Atom, AtomOrTuple},
 };
 
 #[derive(Clone, Debug)]
@@ -25,6 +28,15 @@ impl Env {
     }
 }
 
+impl Atom {
+    fn pre(self) -> AtomicExpr {
+        match self {
+            Self::Ident(ident) => AtomicExpr::Pre(None, Atom::Ident(ident)),
+            _ => AtomicExpr::Atom(self),
+        }
+    }
+}
+
 impl AtomOrTuple {
     pub fn unwrap(self) -> Atom {
         match self {
@@ -38,20 +50,15 @@ impl AtomicExpr {
     fn to_atom(self, env: &mut Env, typ: &ExprType, clock: &Clock) -> AtomOrTuple {
         match self {
             Self::Atom(atom) => atom.into(),
-            Self::Pre(pre) => {
-                let ident = Ident::fresh(IdentKind::State);
-                let typ = match typ {
-                    ExprType::Base(typ) => *typ,
-                    _ => unreachable!("tuples must be lifted out of 'pre'"),
-                };
-                env.add(Flow::new(vec![(ident, typ)], Self::Pre(pre), clock));
-                ident.into()
-            }
             expr => {
-                let idents = std::iter::repeat_with(Ident::fresh_var)
+                let idents = std::iter::repeat_with(Ident::fresh)
                     .zip(typ)
                     .collect::<Vec<_>>();
-                let atoms = idents.iter().copied().map(|(n, _)| Atom::from(n)).collect();
+                let atoms = idents
+                    .iter()
+                    .copied()
+                    .map(|(n, _)| Atom::Ident(n))
+                    .collect();
                 env.add(Flow::new(idents, expr, clock));
                 atoms
             }
@@ -80,7 +87,7 @@ impl ClockedExpr<'_> {
     fn atomize(&self, env: &mut Env) -> AtomicExprList {
         match self.kind() {
             ClockedExprKind::Lit(lit) => Atom::Literal(*lit).into(),
-            ClockedExprKind::Ident(ident) => Ident::variable(**ident).into(),
+            ClockedExprKind::Ident(ident) => Atom::Ident((**ident).into()).into(),
             ClockedExprKind::When(_, _, expr) => expr.atomize(env),
             ClockedExprKind::IfThenElse(cond, if_true, if_false) => {
                 let atom_cond = cond.to_atom(env);
@@ -102,39 +109,37 @@ impl ClockedExpr<'_> {
                 }
             }
             ClockedExprKind::Merge(clock, if_true, if_false) => {
-                atomize_mux(env, Ident::variable(**clock), if_true, if_false)
+                atomize_mux(env, Ident::Name(**clock), if_true, if_false)
             }
             ClockedExprKind::UnOp(op, expr) if **op == UnOp::Pre => {
                 let atom_or_tuple = expr.to_atom(env);
-                let exprs = atom_or_tuple
-                    .into_iter()
-                    .map(|atom| match atom {
-                        Atom::Ident(ident) => AtomicExpr::Pre(ident),
-                        _ => AtomicExpr::Atom(atom),
-                    })
-                    .collect();
+                let exprs = atom_or_tuple.into_iter().map(|atom| atom.pre()).collect();
                 exprs
             }
             ClockedExprKind::UnOp(op, expr) => {
                 let atom = expr.to_atom(env);
                 AtomicExpr::UnOp(**op, atom.unwrap()).into()
             }
-            ClockedExprKind::BinOp(op, lhs, rhs) if matches!(**op, BinOp::Arrow | BinOp::Fby) => {
+            ClockedExprKind::BinOp(op, lhs, rhs) if **op == BinOp::Fby => {
                 let atom_lhs = lhs.to_atom(env);
                 let atom_rhs = rhs.to_atom(env);
 
-                let atom_rhs = if **op == BinOp::Fby {
-                    let exprs = atom_rhs
-                        .into_iter()
-                        .map(|atom| AtomicExpr::UnOp(UnOp::Pre, atom))
-                        .collect::<AtomicExprList>();
-                    exprs.to_atoms(env, rhs.typ(), rhs.clock())
-                } else {
-                    atom_rhs
-                };
+                std::iter::zip(atom_lhs, std::iter::zip(atom_rhs, rhs.typ()))
+                    .map(|(l, (r, ty))| match l {
+                        Atom::Literal(init) => AtomicExpr::Pre(Some(init), r),
+                        _ => {
+                            let r = r.pre().to_atom(env, &ty.into(), rhs.clock()).unwrap();
+                            AtomicExpr::Arrow(l, r)
+                        }
+                    })
+                    .collect()
+            }
+            ClockedExprKind::BinOp(op, lhs, rhs) if **op == BinOp::Arrow => {
+                let atom_lhs = lhs.to_atom(env);
+                let atom_rhs = rhs.to_atom(env);
 
                 std::iter::zip(atom_lhs, atom_rhs)
-                    .map(|(l, r)| AtomicExpr::Arrow(l.into(), r.into()))
+                    .map(|(l, r)| AtomicExpr::Arrow(l, r))
                     .collect()
             }
             ClockedExprKind::BinOp(op, lhs, rhs) => {
@@ -175,7 +180,7 @@ impl ClockedEquation<'_> {
         let mut lvalues = self
             .lvalues()
             .iter()
-            .map(|val| Ident::variable(**val))
+            .map(|val| Ident::Name(**val))
             .zip(self.expr().typ());
         match expr {
             AtomicExprList::Expr(expr) => {

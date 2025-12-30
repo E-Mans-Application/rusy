@@ -1,7 +1,6 @@
 use crate::{
     ast::{
-        ClockedFile,
-        atomic::{AtomicExpr, AtomicFile, Flow},
+        ClockedFile, Ident, atomic::{AtomicExpr, AtomicFile, Flow}
     },
     transforms::Dependencies,
 };
@@ -10,12 +9,15 @@ mod atomization;
 mod optimization;
 mod scheduling;
 
+type Atom = crate::ast::atomic::Atom<Ident>;
+type AtomOrTuple = crate::ast::atomic::AtomOrTuple<Ident>;
+
 impl AtomicExpr {
     pub(super) fn dependencies(&self) -> Dependencies {
         let mut deps = Dependencies::new();
         match self {
             Self::Atom(atom) => deps.insert_atom(*atom),
-            Self::Pre(ident) => deps.insert(*ident),
+            Self::Pre(_, ident) => deps.insert_atom(*ident),
             Self::UnOp(_, expr) => deps.insert_atom(*expr),
             Self::BinOp(_, lhs, rhs) => {
                 for atom in lhs {

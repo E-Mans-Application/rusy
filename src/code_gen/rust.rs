@@ -6,9 +6,11 @@ mod simulation;
 pub use simulation::generate_simulation;
 
 use crate::ast::{
-    BinOp, ExprType, Ident, IdentKind, Literal, Name, UnOp, VarType,
-    atomic::{Atom, AtomOrTuple},
-    imperative::{Block, ImpExpr, ImpFile, ImpNode, NodeState, Statement},
+    BinOp, ExprType, Literal, Name, UnOp, VarType,
+    imperative::{
+        Block, IdentKind, ImpAtom, ImpAtomOrTuple, ImpExpr, ImpFile, ImpNode, NodeBody,
+        NodeFieldType, Statement, Target,
+    },
 };
 
 impl Name {
@@ -23,20 +25,13 @@ impl ToTokens for Name {
     }
 }
 
-impl Ident {
-    fn to_rust_ident(&self) -> pm2::Ident {
-        match self {
-            Self::Name(name, _) => name.to_rust_ident(),
-            _ => unreachable!("generated ident not resolved"),
-        }
-    }
-}
-impl ToTokens for Ident {
-    fn to_tokens(&self, tokens: &mut pm2::TokenStream) {
-        let ident = self.to_rust_ident();
-        match self.kind() {
-            IdentKind::Variable => tokens.append(ident),
-            _ => tokens.extend(quote! { self.#ident }),
+impl ToTokens for Target<Name> {
+    fn to_tokens(&self, tokens: &mut proc_macro2::TokenStream) {
+        let ident = self.name().to_rust_ident();
+        if self.kind() == IdentKind::Variable {
+            ident.to_tokens(tokens);
+        } else {
+            quote! { self.#ident }.to_tokens(tokens);
         }
     }
 }
@@ -119,7 +114,7 @@ impl ToTokens for BinOp {
     }
 }
 
-impl ToTokens for Atom {
+impl ToTokens for ImpAtom<Name> {
     fn to_tokens(&self, tokens: &mut pm2::TokenStream) {
         match self {
             Self::Literal(lit) => lit.to_tokens(tokens),
@@ -128,7 +123,7 @@ impl ToTokens for Atom {
     }
 }
 
-impl ToTokens for AtomOrTuple {
+impl ToTokens for ImpAtomOrTuple<Name> {
     fn to_tokens(&self, tokens: &mut pm2::TokenStream) {
         match self {
             Self::Atom(atom) => atom.to_tokens(tokens),
@@ -137,12 +132,13 @@ impl ToTokens for AtomOrTuple {
     }
 }
 
-impl ToTokens for ImpExpr {
+impl ToTokens for ImpExpr<Name> {
     fn to_tokens(&self, tokens: &mut pm2::TokenStream) {
         match self {
             Self::Atom(atom) => atom.to_tokens(tokens),
             Self::NodeUpdate(state, args) => {
-                tokens.extend(quote! { #state.update(#args) });
+                let state = Target::node(*state);
+                tokens.extend(quote! { #state.step(#args) });
             }
             Self::UnOp(UnOp::PrimCast(typ), expr) => {
                 tokens.extend(quote! { #expr as #typ });
@@ -164,7 +160,7 @@ impl ToTokens for ImpExpr {
     }
 }
 
-impl ToTokens for Statement {
+impl ToTokens for Statement<Name> {
     fn to_tokens(&self, tokens: &mut pm2::TokenStream) {
         match self {
             Self::Decl(vars, None) => {
@@ -175,19 +171,20 @@ impl ToTokens for Statement {
             Self::Decl(vars, Some(expr)) => {
                 let vars = vars
                     .iter()
-                    .map(|(var, _)| Atom::from(*var))
-                    .collect::<AtomOrTuple>();
+                    .map(|(var, _)| ImpAtom::Ident(Target::variable(*var)))
+                    .collect::<ImpAtomOrTuple<_>>();
 
                 tokens.extend(quote! { let #vars = #expr; });
             }
             Self::Assign(vars, expr) => {
                 let vars = vars
                     .iter()
-                    .map(|(var, _)| Atom::from(*var))
-                    .collect::<AtomOrTuple>();
+                    .map(|(var, _)| ImpAtom::Ident(*var))
+                    .collect::<ImpAtomOrTuple<_>>();
                 tokens.extend(quote! { #vars = #expr; });
             }
             Self::NodeReset(state) => {
+                let state = Target::node(*state);
                 tokens.extend(quote! { #state.reset(); });
             }
             Self::IfThenElse {
@@ -199,11 +196,12 @@ impl ToTokens for Statement {
                     if #cond { #if_true } else { #if_false }
                 });
             }
+            Self::Noop => (),
         }
     }
 }
 
-impl ToTokens for Block {
+impl ToTokens for Block<Name> {
     fn to_tokens(&self, tokens: &mut pm2::TokenStream) {
         for stmt in &self.statements {
             stmt.to_tokens(tokens);
@@ -211,20 +209,20 @@ impl ToTokens for Block {
     }
 }
 
-impl NodeState {
+impl NodeBody<Name> {
     fn field_tokens(&self) -> pm2::TokenStream {
         let fields = self
-            .nodes()
+            .state()
             .iter()
-            .map(|(name, state)| {
-                let name = ImpNode::compiled_name_of(*name);
-                let state = state.to_rust_ident();
-                quote! { #state: #name }
+            .map(|(state, field)| match field {
+                NodeFieldType::Node(name) => {
+                    let name = ImpNode::compiled_name_of(*name);
+                    quote! { #state: #name }
+                }
+                NodeFieldType::State(typ, _) => {
+                    quote! { #state: #typ }
+                }
             })
-            .chain(self.state_fields().iter().map(|(name, typ, _)| {
-                let state = name.to_rust_ident();
-                quote! { #state: #typ }
-            }))
             .collect::<Vec<_>>();
 
         quote! { #(#fields),* }
@@ -232,34 +230,32 @@ impl NodeState {
 
     fn init_tokens(&self) -> pm2::TokenStream {
         let tokens = self
-            .nodes()
+            .state()
             .iter()
-            .map(|(name, state)| {
-                let name = ImpNode::compiled_name_of(*name);
-                let state = state.to_rust_ident();
-                quote! { #state: #name::new() }
+            .map(|(state, field)| match field {
+                NodeFieldType::Node(name) => {
+                    let name = ImpNode::compiled_name_of(*name);
+                    quote! { #state: #name::new() }
+                }
+                NodeFieldType::State(typ, init) => {
+                    let init = init.unwrap_or_else(|| typ.default_value());
+                    quote! { #state: #init }
+                }
             })
-            .chain(self.state_fields().iter().map(|(name, typ, init)| {
-                let state = name.to_rust_ident();
-                let init = init.unwrap_or_else(|| typ.default_value());
-                quote! { #state: #init }
-            }))
             .collect::<Vec<_>>();
 
         quote! { #(#tokens),* }
     }
 }
 
-impl ImpNode {
+impl ImpNode<Name> {
     fn compiled_name_of(name: Name) -> pm2::Ident {
         pm2::Ident::new(&format!("node_{name}"), pm2::Span::call_site())
     }
     fn compiled_name(&self) -> pm2::Ident {
         Self::compiled_name_of(self.name())
     }
-}
 
-impl ImpNode {
     fn step_tokens(&self) -> pm2::TokenStream {
         let body = self.body().step();
 
@@ -298,15 +294,16 @@ impl ImpNode {
     }
 }
 
-impl ToTokens for ImpNode {
+impl ToTokens for ImpNode<Name> {
     fn to_tokens(&self, tokens: &mut pm2::TokenStream) {
         let name = self.compiled_name();
-        let decl = self.body().state().field_tokens();
-        let init = self.body().state().init_tokens();
+        let decl = self.body().field_tokens();
+        let init = self.body().init_tokens();
         let step_fn = self.step_tokens();
-        let reset = self.body().state().make_reset_statements();
+        let reset = self.body().make_reset_statements();
 
         tokens.extend(quote! {
+            #[allow(non_camel_case_types)]
             pub struct #name {
                 #decl
             }
@@ -328,7 +325,7 @@ impl ToTokens for ImpNode {
     }
 }
 
-impl ToTokens for ImpFile {
+impl ToTokens for ImpFile<Name> {
     fn to_tokens(&self, tokens: &mut proc_macro2::TokenStream) {
         for node in self.nodes() {
             node.to_tokens(tokens);

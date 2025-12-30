@@ -9,17 +9,15 @@ use crate::{
         UntypedExpr, Var, VarType,
     },
     error::{Error, Result},
-    one_or_many,
     pretty::DisplayList,
+    utils::collect_one_or_many,
 };
 
-one_or_many! {
-    #[derive(Clone, Debug, Hash, PartialEq, Eq, From)]
-    pub enum ExprType {
-        #[from]
-        Base(VarType),
-        Tuple(Rc<[VarType]>),
-    }
+#[derive(Clone, Debug, Hash, PartialEq, Eq, From)]
+pub enum ExprType {
+    #[from]
+    Base(VarType),
+    Tuple(Rc<[VarType]>),
 }
 
 impl<'a> IntoIterator for &'a ExprType {
@@ -42,6 +40,30 @@ impl From<&[VarType]> for ExprType {
             [typ] => Self::Base(*typ),
             _ => Self::Tuple(value.into()),
         }
+    }
+}
+
+impl ExprType {
+    pub fn as_slice(&self) -> &[VarType] {
+        match self {
+            Self::Base(typ) => std::slice::from_ref(typ),
+            Self::Tuple(tuple) => tuple,
+        }
+    }
+
+    pub fn iter(&self) -> std::slice::Iter<'_, VarType> {
+        self.as_slice().iter()
+    }
+}
+
+impl FromIterator<VarType> for ExprType {
+    fn from_iter<T: IntoIterator<Item = VarType>>(iter: T) -> Self {
+        collect_one_or_many(iter, Self::Base, Self::Tuple)
+    }
+}
+impl<'a> FromIterator<&'a VarType> for ExprType {
+    fn from_iter<T: IntoIterator<Item = &'a VarType>>(iter: T) -> Self {
+        Self::from_iter(iter.into_iter().copied())
     }
 }
 

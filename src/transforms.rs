@@ -1,4 +1,4 @@
-use crate::ast::{ClockedFile, Ident, atomic::Atom, imperative::ImpFile};
+use crate::ast::{ClockedFile, Ident, Name, atomic::Atom, imperative::ImpFile};
 
 mod atomic;
 mod imperative;
@@ -18,7 +18,7 @@ impl Dependencies {
         }
     }
 
-    pub fn insert_atom(&mut self, atom: Atom) {
+    pub fn insert_atom(&mut self, atom: Atom<Ident>) {
         match atom {
             Atom::Ident(id) => self.insert(id),
             _ => (),
@@ -39,7 +39,7 @@ impl IntoIterator for Dependencies {
 }
 
 impl<'i> ClockedFile<'i> {
-    pub fn compile(&self) -> ImpFile {
+    pub fn compile(&self) -> ImpFile<Name> {
         let file = self.to_atomic();
         let file = file.to_imperative();
         file
