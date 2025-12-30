@@ -97,6 +97,12 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 pub struct Warnings(Vec<Error>);
 
+impl Default for Warnings {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Warnings {
     pub fn new() -> Self {
         Self(vec![])

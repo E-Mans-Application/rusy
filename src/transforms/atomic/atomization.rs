@@ -47,7 +47,7 @@ impl AtomOrTuple {
 }
 
 impl AtomicExpr {
-    fn to_atom(self, env: &mut Env, typ: &ExprType, clock: &Clock) -> AtomOrTuple {
+    fn into_atom(self, env: &mut Env, typ: &ExprType, clock: &Clock) -> AtomOrTuple {
         match self {
             Self::Atom(atom) => atom.into(),
             expr => {
@@ -67,12 +67,12 @@ impl AtomicExpr {
 }
 
 impl AtomicExprList {
-    fn to_atoms(self, env: &mut Env, typ: &ExprType, clock: &Clock) -> AtomOrTuple {
+    fn into_atoms(self, env: &mut Env, typ: &ExprType, clock: &Clock) -> AtomOrTuple {
         match self {
-            Self::Expr(expr) => expr.to_atom(env, typ, clock),
+            Self::Expr(expr) => expr.into_atom(env, typ, clock),
             Self::List(lst) => lst
                 .into_iter()
-                .flat_map(|expr| expr.to_atom(env, typ, clock))
+                .flat_map(|expr| expr.into_atom(env, typ, clock))
                 .collect(),
         }
     }
@@ -84,7 +84,7 @@ impl ClockedExpr<'_> {
             ClockedExprKind::When(_, _, expr) => expr.to_atom(env),
             _ => {
                 let expr = self.atomize(env);
-                expr.to_atoms(env, self.typ(), self.clock())
+                expr.into_atoms(env, self.typ(), self.clock())
             }
         }
     }
@@ -118,8 +118,7 @@ impl ClockedExpr<'_> {
             }
             ClockedExprKind::UnOp(op, expr) if **op == UnOp::Pre => {
                 let atom_or_tuple = expr.to_atom(env);
-                let exprs = atom_or_tuple.into_iter().map(|atom| atom.pre()).collect();
-                exprs
+                atom_or_tuple.into_iter().map(|atom| atom.pre()).collect()
             }
             ClockedExprKind::UnOp(op, expr) => {
                 let atom = expr.to_atom(env);
@@ -133,7 +132,7 @@ impl ClockedExpr<'_> {
                     .map(|(l, (r, ty))| match l {
                         Atom::Literal(init) => AtomicExpr::Pre(Some(init), r),
                         _ => {
-                            let r = r.pre().to_atom(env, &ty.into(), rhs.clock()).unwrap();
+                            let r = r.pre().into_atom(env, &ty.into(), rhs.clock()).unwrap();
                             AtomicExpr::Arrow(l, r)
                         }
                     })
@@ -224,14 +223,13 @@ impl ClockedNodeItem<'_> {
                 let atoms = condition.to_atom(&mut env);
                 let atom = atoms.unwrap();
 
-                let atom =
-                    if let Some(cond) = reset_cond {
-                        let atoms = AtomicExpr::BinOp(BinOp::Or, (*cond).into(), atom.into())
-                            .to_atom(&mut env, &VarType::Bool.into(), condition.clock());
-                        atoms.unwrap()
-                    } else {
-                        atom
-                    };
+                let atom = if let Some(cond) = reset_cond {
+                    let atoms = AtomicExpr::BinOp(BinOp::Or, (*cond).into(), atom.into())
+                        .into_atom(&mut env, &VarType::Bool.into(), condition.clock());
+                    atoms.unwrap()
+                } else {
+                    atom
+                };
 
                 env = body
                     .iter()

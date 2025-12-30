@@ -346,7 +346,7 @@ impl<'i> TypedNodeItem<'i> {
 
 impl<'i> UntypedNode<'i> {
     fn typed(&self, env: &FileEnv<'i>) -> Result<TypedNode<'i>> {
-        let env: TypingEnv<'_, 'i> = TypingEnv::new(env, &self)?;
+        let env: TypingEnv<'_, 'i> = TypingEnv::new(env, self)?;
         let typed_body = self
             .body()
             .iter()

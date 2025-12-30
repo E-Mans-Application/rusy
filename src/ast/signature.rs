@@ -22,7 +22,7 @@ impl<'i> Arg<'i> {
 
 impl<'i> From<&Var<'i>> for Arg<'i> {
     fn from(value: &Var<'i>) -> Self {
-        Self::new(value.name, value.typ.clone())
+        Self::new(value.name, value.typ)
     }
 }
 

@@ -19,9 +19,8 @@ impl Dependencies {
     }
 
     pub fn insert_atom(&mut self, atom: Atom<Ident>) {
-        match atom {
-            Atom::Ident(id) => self.insert(id),
-            _ => (),
+        if let Atom::Ident(id) = atom {
+            self.insert(id)
         }
     }
 
@@ -41,7 +40,6 @@ impl IntoIterator for Dependencies {
 impl<'i> ClockedFile<'i> {
     pub fn compile(&self) -> ImpFile<Name> {
         let file = self.to_atomic();
-        let file = file.to_imperative();
-        file
+        file.to_imperative()
     }
 }

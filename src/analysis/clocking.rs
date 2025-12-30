@@ -75,14 +75,14 @@ impl ClockingEnv {
     }
 
     pub fn find_repr(&mut self, clock: &ClockVar) -> ClockVar {
-        if let Some(root) = clock.root() {
-            if let Some(constr) = self.constraints.get(&root).cloned() {
-                let root_repr = self.find_repr(&constr);
-                if root_repr != constr {
-                    self.constraints.insert(root, root_repr.clone());
-                }
-                return clock.replace_root(&root_repr);
+        if let Some(root) = clock.root()
+            && let Some(constr) = self.constraints.get(&root).cloned()
+        {
+            let root_repr = self.find_repr(&constr);
+            if root_repr != constr {
+                self.constraints.insert(root, root_repr.clone());
             }
+            return clock.replace_root(&root_repr);
         }
         clock.clone()
     }
@@ -106,7 +106,7 @@ impl<'i> ClockedExprKind<'i, ClockVar> {
             ExprKind::Ident(ident) => Ok(ident.clock(env)),
             ExprKind::IfThenElse(cond, if_true, if_false) => {
                 let cond_clock = cond.clock();
-                let clock = if_true.unify_clock(env, &cond_clock, cond.span())?;
+                let clock = if_true.unify_clock(env, cond_clock, cond.span())?;
                 if_false.unify_clock(env, &clock, cond.span())
             }
             ExprKind::NodeApp(_, exprs) | ExprKind::Tuple(exprs) => {
@@ -195,7 +195,7 @@ impl<'i> TypedEquation<'i> {
 
         for lvalue in self.lvalues() {
             let lvalue_clock = lvalue.clock(env);
-            if env.unify_clocks(&clock, &lvalue_clock).is_none() {
+            if env.unify_clocks(clock, &lvalue_clock).is_none() {
                 let clock = env.find_repr(clock);
                 let lvalue_clock = env.find_repr(&lvalue_clock);
                 return Err(Error::new(

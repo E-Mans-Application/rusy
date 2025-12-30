@@ -24,8 +24,7 @@ impl<'i> TypedExpr<'i> {
             ExprKind::IfThenElse(cond, if_true, if_false) => {
                 let acc = cond.used_vars(acc);
                 let acc = if_true.used_vars(acc);
-                let acc = if_false.used_vars(acc);
-                acc
+                if_false.used_vars(acc)
             }
             ExprKind::When(_, clock, expr) => {
                 acc.insert(**clock);
@@ -34,14 +33,12 @@ impl<'i> TypedExpr<'i> {
             ExprKind::Merge(clock, if_true, if_false) => {
                 acc.insert(**clock);
                 let acc = if_true.used_vars(acc);
-                let acc = if_false.used_vars(acc);
-                acc
+                if_false.used_vars(acc)
             }
             ExprKind::UnOp(_, expr) => expr.used_vars(acc),
             ExprKind::BinOp(_, lhs, rhs) => {
                 let acc = lhs.used_vars(acc);
-                let acc = rhs.used_vars(acc);
-                acc
+                rhs.used_vars(acc)
             }
             ExprKind::Tuple(exprs) => exprs.iter().fold(acc, |acc, expr| expr.used_vars(acc)),
         }
@@ -61,14 +58,12 @@ impl<'i> TypedExpr<'i> {
             ExprKind::IfThenElse(cond, if_true, if_false) => {
                 let warnings = cond.inspect(warnings);
                 let warnings = if_true.inspect(warnings);
-                let warnings = if_false.inspect(warnings);
-                warnings
+                if_false.inspect(warnings)
             }
             ExprKind::When(_, _, expr) => expr.inspect(warnings),
             ExprKind::Merge(_, if_true, if_false) => {
                 let warnings = if_true.inspect(warnings);
-                let warnings = if_false.inspect(warnings);
-                warnings
+                if_false.inspect(warnings)
             }
             ExprKind::UnOp(op, expr) => {
                 let warnings = if matches!(**op, UnOp::Pre) && expr.is_constant() {
@@ -83,8 +78,7 @@ impl<'i> TypedExpr<'i> {
             }
             ExprKind::BinOp(_, lhs, rhs) => {
                 let warnings = lhs.inspect(warnings);
-                let warnings = rhs.inspect(warnings);
-                warnings
+                rhs.inspect(warnings)
             }
             ExprKind::Tuple(exprs) => exprs
                 .iter()

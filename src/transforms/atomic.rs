@@ -61,7 +61,6 @@ impl ClockedFile<'_> {
     pub(super) fn to_atomic(&self) -> AtomicFile {
         let file = self.atomize();
         let file = file.optimize();
-        let file = file.schedule();
-        file
+        file.schedule()
     }
 }

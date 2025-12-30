@@ -24,8 +24,7 @@ impl<'i> TypedExpr<'i> {
             TypedExprKind::IfThenElse(cond, if_true, if_false) => {
                 let acc = cond.instant_dep(acc);
                 let acc = if_true.instant_dep(acc);
-                let acc = if_false.instant_dep(acc);
-                acc
+                if_false.instant_dep(acc)
             }
             TypedExprKind::Merge(clock, if_true, if_false) => {
                 let acc = acc.insert(*clock);
@@ -38,12 +37,11 @@ impl<'i> TypedExpr<'i> {
             }
             TypedExprKind::BinOp(op, lhs, rhs) => {
                 let acc = lhs.instant_dep(acc);
-                let acc = if **op == BinOp::Fby {
+                if **op == BinOp::Fby {
                     acc
                 } else {
                     rhs.instant_dep(acc)
-                };
-                acc
+                }
             }
             TypedExprKind::UnOp(op, _) if **op == UnOp::Pre => acc,
             TypedExprKind::UnOp(_, expr) => expr.instant_dep(acc),
@@ -171,8 +169,8 @@ impl<'i> Graph<'i> {
         let err = Error::new("causality constraint violation", span);
         self.0.iter().fold(err, |err, (eq, dep)| {
             let dep_str = dep
-                .iter()
-                .map(|(d, _)| d.to_string())
+                .keys()
+                .map(ToString::to_string)
                 .collect::<Vec<_>>()
                 .join(", ");
             let err = err.hint(

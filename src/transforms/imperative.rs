@@ -22,13 +22,10 @@ impl StateBuilder {
         for flow in node.flows() {
             // FIXME
             // The state for "pre" has to be created before the "imperative" pass, but this could be done in a cleaner way
-            match flow.expr() {
-                AtomicExpr::Pre(init, _) => {
-                    assert_eq!(flow.lvalues().len(), 1);
-                    let (var, typ) = flow.lvalues()[0];
-                    inner.insert(var, NodeFieldType::State(typ, *init));
-                }
-                _ => (),
+            if let AtomicExpr::Pre(init, _) = flow.expr() {
+                assert_eq!(flow.lvalues().len(), 1);
+                let (var, typ) = flow.lvalues()[0];
+                inner.insert(var, NodeFieldType::State(typ, *init));
             }
         }
         Self { inner }
@@ -220,7 +217,8 @@ impl AtomicNode {
         // FIXME (see scoping.rs)
         let rets = outputs
             .iter()
-            .filter_map(|(var, _)| (var.kind() == IdentKind::Variable).then(|| var.name()))
+            .filter(|(var, _)| var.kind() == IdentKind::Variable)
+            .map(|(var, _)| var.name())
             .collect();
         stmts.returns = Some(rets);
 
@@ -237,7 +235,6 @@ impl AtomicFile {
     pub(super) fn to_imperative(&self) -> ImpFile<Name> {
         let file = ImpFile::new(self.nodes().iter().map(AtomicNode::to_imperative).collect());
         let file = file.scope();
-        let file = file.rename();
-        file
+        file.rename()
     }
 }

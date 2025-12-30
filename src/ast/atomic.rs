@@ -193,6 +193,12 @@ pub struct Flows {
     keys: HashMap<Ident, usize>,
 }
 
+impl Default for Flows {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Flows {
     pub fn new() -> Self {
         Self {

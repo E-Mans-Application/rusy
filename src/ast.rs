@@ -86,7 +86,7 @@ impl<'i> Var<'i> {
     }
 
     pub fn with_clock(&self, clock: Clock) -> ClockedVar<'i> {
-        ClockedVar::new(self.name(), self.typ.clone(), clock)
+        ClockedVar::new(self.name(), self.typ(), clock)
     }
 
     pub fn clock_annotation(&self) -> Option<ClockAnnotation<'i>> {

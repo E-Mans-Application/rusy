@@ -15,6 +15,12 @@ pub struct FileEnv<'i> {
     nodes: EnvHashMap<Name, NodeSignature<'i>>,
 }
 
+impl Default for FileEnv<'_> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<'i> FileEnv<'i> {
     pub fn new() -> Self {
         Self {

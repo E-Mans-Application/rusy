@@ -127,12 +127,12 @@ impl Path {
         thread_local! {
             static EMPTY: Rc<[(Name, bool)]> =Rc::from([]);
         }
-        let empty = EMPTY.with(|empty| Rc::clone(empty));
+        let empty = EMPTY.with(Rc::clone);
         Self(empty)
     }
 
     fn new(value: Rc<[(Name, bool)]>) -> Self {
-        Self(value.into())
+        Self(value)
     }
 
     fn subclock(&self, clock: Name, value: bool) -> Self {

@@ -14,7 +14,7 @@ use crate::ast::{
 };
 
 impl Name {
-    fn to_rust_ident(&self) -> pm2::Ident {
+    fn to_rust_ident(self) -> pm2::Ident {
         format_ident!("{self}")
     }
 }
@@ -37,7 +37,7 @@ impl ToTokens for Target<Name> {
 }
 
 impl VarType {
-    fn to_rust_ident(&self) -> pm2::Ident {
+    fn to_rust_ident(self) -> pm2::Ident {
         match self {
             Self::Bool => format_ident!("bool"),
             Self::Int => format_ident!("i64"),

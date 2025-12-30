@@ -248,7 +248,7 @@ where
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         for node in self.nodes() {
-            write!(f, "{node}\n")?;
+            writeln!(f, "{node}")?;
         }
         Ok(())
     }

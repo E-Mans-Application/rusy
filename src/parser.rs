@@ -361,7 +361,7 @@ impl<'i> Var<'i> {
                 match self {
                     Self::Ok { typ, clock, pairs } => {
                         let name = SpannedName::parse(pairs.next()?).unwrap();
-                        Some(Ok(Var::new(name, *typ, clock.clone().into())))
+                        Some(Ok(Var::new(name, *typ, *clock)))
                     }
                     Self::Err(_) => match std::mem::replace(self, Self::Consumed) {
                         Self::Err(error) => Some(Err(error)),
@@ -400,7 +400,7 @@ impl<'i> Parse<'i> for VarType {
                 Rule::BOOL => Ok(Self::Bool),
                 Rule::INT => Ok(Self::Int),
                 Rule::REAL => Ok(Self::Float),
-                _ => Err(Error::new(format!("unrecognized type: `{}`", typ.as_str()), typ.as_span()).into())
+                _ => Err(Error::new(format!("unrecognized type: `{}`", typ.as_str()), typ.as_span()))
             }
         })
     }

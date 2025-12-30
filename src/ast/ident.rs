@@ -13,7 +13,7 @@ use crate::ast::Spanned;
 
 thread_local! {
     static INTERNER: RefCell<Rodeo> = RefCell::new(Rodeo::new());
-    static COUNTER: Cell<u32> = Cell::new(0);
+    static COUNTER: Cell<u32> = const { Cell::new(0) };
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
