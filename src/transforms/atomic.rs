@@ -1,3 +1,12 @@
+//! Recursively extracts nested subflows to make scheduling and code generation easier.
+//! This converts 'x = a + b + c' into 'x = a + tmp_1; tmp_1 = b + c'.
+//!
+//! After atomization, two additional transfomations happen:
+//!
+//! - Minimalist dead code elimination. There is no cross-node optimization.
+//! - Effective scheduling
+//!
+
 use crate::{
     ast::{
         ClockedFile, Ident,

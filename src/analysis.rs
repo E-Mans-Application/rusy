@@ -1,3 +1,25 @@
+//! Semantic correctness analysis.
+//!
+//! This consists of several passes:
+//! - Type checking:
+//!   Some operators are polymorphic (eg. '+' can be used to add both ints and reals).
+//!   However, no implicit casts are inserted (trying to add an int and a real is an error).
+//!   
+//!   Nested tuples are supported in expressions but are flattened (that is '(a, b, c)',  '(a, (b,c))' and '((a, b), c)' are equivalent).
+//!   '(a, b, c) = (x, f(y))' and '(a, b, c) = (f(x), y)' are both legal if 'f' returns two elements.
+//!
+//! - Initialization checking:
+//!   Enforces initialization of all flows. This can be disabled with the command line argument `--no-init`
+//!
+//! - (Black-box) Causality checking:
+//!   Note that this only checks causality and does not schedule the equations yet. Scheduling happens later in the compilation process.
+//!
+//! - Clock checking:
+//!   Currently, clocks cannot appear in node signatures (they can only appear in local variables and sub-expressions).
+//!   Clock-polymorphic tuples are not supported.
+//!
+//! Additionnally, warnings are emitted when dubious constructs are encountered.
+
 use crate::{
     Error, Result,
     ast::{ClockedFile, Name, NodeSignature, Spannable, SpannedName, UntypedFile},

@@ -1,3 +1,18 @@
+//! Conversion to imperative (but still language-agnostic) pseudo-code
+//!
+//! This consists of several passes:
+//! - The first pass introduces distinction between local variables and state variables and
+//!   converts flows to assignments
+//! - Scoping:
+//!   Introduces local variable declaration as close as possible to usage, and enforces initialization
+//!   of local variables on all code paths (although the intermediary representation is language-agnostic, the
+//!   target language is Rust, which is strict about variable initialization).
+//! - Renaming:
+//!   Gives unique names to automatically-generated idents and prefixes user-provided names so they don't conflict with
+//!   keywords of the target language.
+//!   This does NOT prefix node names, only variables.
+//!   
+
 use indexmap::IndexMap;
 
 use crate::ast::{

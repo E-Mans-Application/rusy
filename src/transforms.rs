@@ -1,3 +1,12 @@
+//! Program transfomation before code generation. This must come after semantic analysis.
+//!
+//! This consists of several passes:
+//! - Atomization
+//! - Conversion to imperative code
+//!
+//! See submodules documentation for details.
+//!
+
 use crate::ast::{ClockedFile, Ident, Name, atomic::Atom, imperative::ImpFile};
 
 mod atomic;
