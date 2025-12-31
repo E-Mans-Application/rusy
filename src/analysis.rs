@@ -46,16 +46,31 @@ impl<'i> FileEnv<'i> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct AnalyzeOptions {
+    pub check_init: bool,
+}
+
+impl Default for AnalyzeOptions {
+    fn default() -> Self {
+        Self { check_init: true }
+    }
+}
+
 impl<'i> UntypedFile<'i> {
-    pub fn analyze(&self) -> Result<(FileEnv<'i>, Warnings, ClockedFile<'i>)> {
-        self.analyze_with_env(FileEnv::new())
+    pub fn analyze(
+        &self,
+        options: AnalyzeOptions,
+    ) -> Result<(FileEnv<'i>, Warnings, ClockedFile<'i>)> {
+        self.analyze_with_env(FileEnv::new(), options)
     }
     pub fn analyze_with_env(
         &self,
         env: FileEnv<'i>,
+        options: AnalyzeOptions,
     ) -> Result<(FileEnv<'i>, Warnings, ClockedFile<'i>)> {
         let (env, file) = self.typed(env)?;
-        let warnings = file.validate()?;
+        let warnings = file.validate(options.check_init)?;
         file.check_causality()?;
         let file = file.clocked()?;
         Ok((env, warnings, file))

@@ -2,15 +2,11 @@ use std::collections::HashSet;
 
 use crate::{
     ast::{
-        BinOp, Expr, ExprKind, Name, NodeItem, Span, Spannable, TypedEquation, TypedExpr,
-        TypedFile, TypedNode, TypedNodeItem, UnOp,
+        BinOp, Expr, ExprKind, Name, NodeItem, Spannable, TypedEquation, TypedExpr, TypedFile,
+        TypedNode, TypedNodeItem, UnOp,
     },
     error::{Error, Result, Warnings},
 };
-
-struct InitializationError<'i> {
-    pub root: Span<'i>,
-}
 
 impl<'i> TypedExpr<'i> {
     fn used_vars(&self, mut acc: HashSet<Name>) -> HashSet<Name> {
@@ -44,8 +40,10 @@ impl<'i> TypedExpr<'i> {
         }
     }
 
-    fn validate(&self, warnings: Warnings) -> Result<Warnings> {
-        self.require_initialized(0)?;
+    fn validate(&self, warnings: Warnings, check_init: bool) -> Result<Warnings> {
+        if check_init {
+            self.require_initialized()?;
+        }
         Ok(self.inspect(warnings))
     }
 
@@ -86,57 +84,64 @@ impl<'i> TypedExpr<'i> {
         }
     }
 
-    fn require_initialized(&self, depth: usize) -> Result<()> {
-        if let Err(InitializationError { root }) = self.check_initialized(depth) {
+    fn require_initialized(&self) -> Result<()> {
+        if self.is_initialized()? {
+            Ok(())
+        } else {
             Err(Error::new(
                 "this expression is not initialized, but is expected to be initialized",
                 self.span(),
-            )
-            .hint("the uninitialized value originates from here", root))
-        } else {
-            Ok(())
+            ))
         }
     }
-    fn check_initialized(&self, depth: usize) -> std::result::Result<(), InitializationError<'i>> {
+    fn is_initialized(&self) -> Result<bool> {
         match self.kind() {
-            ExprKind::Lit(_) | ExprKind::Ident(_) => Ok(()),
-            ExprKind::NodeApp(_, args) => args
-                .iter()
-                .try_fold((), |(), arg| arg.check_initialized(depth)),
+            ExprKind::Lit(_) | ExprKind::Ident(_) => Ok(true),
+            ExprKind::NodeApp(_, args) => {
+                for arg in args {
+                    arg.require_initialized()?;
+                }
+                Ok(true)
+            }
             ExprKind::IfThenElse(cond, if_true, if_false) => {
-                cond.check_initialized(depth)?;
-                if_true.check_initialized(depth)?;
-                if_false.check_initialized(depth)?;
-                Ok(())
+                let init = cond.is_initialized()?
+                    && if_true.is_initialized()?
+                    && if_false.is_initialized()?;
+                Ok(init)
             }
             ExprKind::Merge(_, if_true, if_false) => {
-                if_true.check_initialized(depth)?;
-                if_false.check_initialized(depth)?;
-                Ok(())
+                let init = if_true.is_initialized()? && if_false.is_initialized()?;
+                Ok(init)
             }
-            ExprKind::When(_, _, expr) => expr.check_initialized(depth),
+            ExprKind::When(_, _, expr) => expr.is_initialized(),
             ExprKind::UnOp(op, expr) => match **op {
-                UnOp::Pre if depth == 0 => Err(InitializationError { root: self.span() }),
-                UnOp::Pre => expr.check_initialized(depth - 1),
-                _ => expr.check_initialized(depth),
-            },
-            ExprKind::BinOp(op, lhs, rhs) => {
-                lhs.check_initialized(depth)?;
-                match **op {
-                    BinOp::Arrow => rhs.check_initialized(depth + 1),
-                    _ => rhs.check_initialized(depth),
+                UnOp::Pre => {
+                    expr.require_initialized()?;
+                    Ok(false)
                 }
-            }
+                _ => expr.is_initialized(),
+            },
+            ExprKind::BinOp(op, lhs, rhs) => match **op {
+                BinOp::Arrow => {
+                    let _ = rhs.is_initialized()?;
+                    lhs.is_initialized()
+                }
+                BinOp::Fby => {
+                    rhs.require_initialized()?;
+                    lhs.is_initialized()
+                }
+                _ => Ok(lhs.is_initialized()? && rhs.is_initialized()?),
+            },
             ExprKind::Tuple(tpls) => tpls
                 .iter()
-                .try_fold((), |(), expr| expr.check_initialized(depth)),
+                .try_fold(true, |init, expr| Ok(init && expr.is_initialized()?)),
         }
     }
 }
 
 impl<'i> TypedEquation<'i> {
-    fn validate(&self, warnings: Warnings) -> Result<Warnings> {
-        self.expr().validate(warnings)
+    fn validate(&self, warnings: Warnings, check_init: bool) -> Result<Warnings> {
+        self.expr().validate(warnings, check_init)
     }
 
     fn used_vars(&self, acc: HashSet<Name>) -> HashSet<Name> {
@@ -145,14 +150,14 @@ impl<'i> TypedEquation<'i> {
 }
 
 impl<'i> TypedNodeItem<'i> {
-    fn validate(&self, warnings: Warnings) -> Result<Warnings> {
+    fn validate(&self, warnings: Warnings, check_init: bool) -> Result<Warnings> {
         match self {
-            Self::Equation(equation) => equation.validate(warnings),
+            Self::Equation(equation) => equation.validate(warnings, check_init),
             Self::ResetBlock { body, condition } => {
-                let warnings = condition.validate(warnings)?;
-                let warnings = body
-                    .iter()
-                    .try_fold(warnings, |warnings, item| item.validate(warnings))?;
+                let warnings = condition.validate(warnings, check_init)?;
+                let warnings = body.iter().try_fold(warnings, |warnings, item| {
+                    item.validate(warnings, check_init)
+                })?;
                 if body.is_empty() {
                     Ok(warnings.emit("empty reset block", condition.span()))
                 } else if body
@@ -182,11 +187,10 @@ impl<'i> TypedNodeItem<'i> {
 }
 
 impl<'i> TypedNode<'i> {
-    fn validate(&self, warnings: Warnings) -> Result<Warnings> {
-        let warnings = self
-            .body()
-            .iter()
-            .try_fold(warnings, |warnings, item| item.validate(warnings))?;
+    fn validate(&self, warnings: Warnings, check_init: bool) -> Result<Warnings> {
+        let warnings = self.body().iter().try_fold(warnings, |warnings, item| {
+            item.validate(warnings, check_init)
+        })?;
         let used_vars = self
             .body()
             .iter()
@@ -212,9 +216,11 @@ impl<'i> TypedNode<'i> {
 }
 
 impl<'i> TypedFile<'i> {
-    pub(super) fn validate(&self) -> Result<Warnings> {
+    pub(super) fn validate(&self, check_init: bool) -> Result<Warnings> {
         self.nodes()
             .iter()
-            .try_fold(Warnings::new(), |warnings, node| node.validate(warnings))
+            .try_fold(Warnings::new(), |warnings, node| {
+                node.validate(warnings, check_init)
+            })
     }
 }
