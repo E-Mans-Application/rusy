@@ -1,3 +1,7 @@
+//! Mid intermediate representation (MIR)
+//! 
+//! This is used in [`crate::transforms::atomic`]
+
 use std::{
     collections::HashMap,
     ops::{Index, IndexMut, Range},

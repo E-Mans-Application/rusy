@@ -17,6 +17,7 @@ use crate::{
 pub enum ExprType {
     #[from]
     Base(VarType),
+    /// Note that the type system flattens tuples
     Tuple(Rc<[VarType]>),
 }
 

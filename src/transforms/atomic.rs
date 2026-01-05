@@ -1,5 +1,5 @@
 //! Recursively extracts nested subflows to make scheduling and code generation easier.
-//! This converts 'x = a + b + c' into 'x = a + tmp_1; tmp_1 = b + c'.
+//! This converts 'x = a + b + c' into 'x = a + tmp_1; tmp_1 = b + c' and '(x, y) = (a, b)' into 'x = a; y = b'.
 //!
 //! After atomization, two additional transfomations happen:
 //!

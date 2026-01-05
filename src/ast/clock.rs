@@ -11,8 +11,12 @@ use crate::ast::{Name, SpannedName};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// [`ClockVar`] represents a clock path relative to an unresolved root variable.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClockVar {
+    /// The ID of the root variable
+    /// 
+    /// `None` = "base"
     root: Option<u64>,
     path: Path,
 }
@@ -114,11 +118,11 @@ impl Clock {
         self.path.len()
     }
 
-    pub fn is_superclock_of(&self, other: &Self) -> bool {
-        other.path.starts_with(&self.path)
-    }
 }
 
+/// A clock path. 
+/// 
+/// This type is exposed for convenience but must be used via [`Deref`] or [`Clone`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deref)]
 pub struct Path(#[deref(forward)] Rc<[(Name, bool)]>);
 
@@ -171,6 +175,9 @@ impl Display for Clock {
     }
 }
 
+/// A clock annotation as it appears in the source code.
+/// 
+/// The clock of `clock` must be inferred before this may be converted to an actual [`Clock`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ClockAnnotation<'i> {
     pub value: bool,

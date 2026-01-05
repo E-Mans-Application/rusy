@@ -82,6 +82,7 @@ impl<'i, Expr> ExprKind<'i, Expr> {
         Self::Merge(clock, Box::new(if_true), Box::new(if_false))
     }
 
+    /// Converts an `ExprKind<Expr>` to an `ExprKind<E>` by applying `f` recursively to subexpressions.
     pub fn map<F, E>(&self, mut f: F) -> Result<ExprKind<'i, E>>
     where
         F: FnMut(&Expr) -> Result<E>,
@@ -108,6 +109,7 @@ impl<'i, Expr> ExprKind<'i, Expr> {
         }
     }
 
+    // Used only for analysis, not code generation
     pub fn is_stateful(&self) -> bool
     where
         Expr: crate::ast::Expr<'i>,
@@ -127,6 +129,7 @@ impl<'i, Expr> ExprKind<'i, Expr> {
         }
     }
 
+    // Used only for analysis, not code generation
     pub fn is_constant(&self) -> bool
     where
         Expr: crate::ast::Expr<'i>,

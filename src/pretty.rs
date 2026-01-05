@@ -1,3 +1,7 @@
+//! Implementation of trait [`Display`] for the AST.
+//! 
+//! Not all the AST structs implement the trait yet.
+
 use std::fmt::Display;
 
 use crate::ast::{

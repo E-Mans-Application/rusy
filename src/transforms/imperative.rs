@@ -37,7 +37,7 @@ impl StateBuilder {
         let mut inner = IndexMap::new();
         for flow in node.flows() {
             // FIXME
-            // The state for "pre" has to be created before the "imperative" pass, but this could be done in a cleaner way
+            // This could be done in a cleaner way
             if let AtomicExpr::Pre(init, _) = flow.expr() {
                 assert_eq!(flow.lvalues().len(), 1);
                 let (var, typ) = flow.lvalues()[0];

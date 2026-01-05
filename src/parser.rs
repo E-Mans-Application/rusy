@@ -21,6 +21,7 @@ struct RusyParser;
 
 lazy_static! {
     static ref PRATT_PARSER: PrattParser<Rule> = {
+        // All operators must be specified here.
         PrattParser::new()
             .op(Op::infix(Rule::ARROW, Assoc::Right) | Op::infix(Rule::FBY, Assoc::Right))
             .op(Op::infix(Rule::IMPL, Assoc::Left))
@@ -174,7 +175,7 @@ impl<'i> Parse<'i> for UntypedExpr<'i> {
                     Rule::ARROW => BinOp::Arrow,
                     Rule::IMPL => BinOp::Impl,
                     Rule::FBY => BinOp::Fby,
-                    rule => unreachable!("rule {rule:?} should not appar here"),
+                    rule => unreachable!("rule {rule:?} should not appear here"),
                 };
 
                 let full_span = merge_spans(lhs.span(), rhs.span()).unwrap_or(op_span);

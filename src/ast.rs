@@ -65,6 +65,9 @@ impl<'i, T> Spannable<'i> for Spanned<'i, T> {
     }
 }
 
+/// A node variable of which the clock annotation was not expanded yet.
+/// 
+/// See also [`Arg`] for the type that appears in public node signature.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Var<'i> {
     name: SpannedName<'i>,
@@ -100,6 +103,7 @@ impl<'i> Spannable<'i> for Var<'i> {
     }
 }
 
+/// A node variable with resolved clock annotation.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ClockedVar<'i> {
     name: SpannedName<'i>,

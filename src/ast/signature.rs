@@ -1,5 +1,8 @@
 use crate::ast::{Span, Spannable, SpannedName, Var, VarType};
 
+/// The argument as it appears in public node signatures.
+/// 
+/// Note that clock annotations currently cannot appear in signatures.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Arg<'i> {
     name: SpannedName<'i>,

@@ -90,9 +90,9 @@ typ_cast     = { prim_typ ~ LPAREN ~ expr ~ RPAREN }
 if_then_else = { IF ~ expr ~ THEN ~ expr ~ ELSE ~ expr }
 when_clause  = { WHEN ~ clock_expr | WHENOT ~ ident }
 
-merge_branch_named   = { (LIT_TRUE | LIT_FALSE) ~ ARROW ~ expr }
-merge_branch_unnamed = { !((LIT_TRUE | LIT_FALSE) ~ ARROW) ~ expr }
-merge_branches       = { (LPAREN ~ merge_branch_named ~ RPAREN){2} | merge_branch_unnamed{2} }
+merge_branch_named   = { LPAREN ~ (LIT_TRUE | LIT_FALSE) ~ ARROW ~ expr ~ RPAREN }
+merge_branch_unnamed = { !((LIT_TRUE | LIT_FALSE) ~ ARROW) ~ LPAREN ~ expr ~ RPAREN }
+merge_branches       = { merge_branch_named{2} | merge_branch_unnamed{2} }
 merge_expr           = { MERGE ~ ident ~ merge_branches }
 
 expr_atom   = _{
@@ -105,7 +105,7 @@ expr_atom   = _{
   | merge_expr
 }
 expr_simple = _{ un_op* ~ expr_atom ~ when_clause* }
-expr        =  { un_op* ~ expr_simple ~ (bin_op ~ expr_simple)* }
+expr        =  { expr_simple ~ (bin_op ~ expr_simple)* }
 
 pos_clock_expr = { #id = ident | LIT_TRUE ~ LPAREN ~ #id = ident ~ RPAREN }
 neg_clock_expr = { NOT ~ #id = ident | NOT ~ LPAREN ~ #id = ident ~ RPAREN | LIT_FALSE ~ LPAREN ~ #id = ident ~ RPAREN }

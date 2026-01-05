@@ -16,6 +16,12 @@ thread_local! {
     static COUNTER: Cell<u32> = const { Cell::new(0) };
 }
 
+/// An interned name.
+///
+/// It is not possible to obtain a reference to the interned string directly, but one can obtain a clone of the string
+/// via the [`Display`] or [`ToString`] implementation.
+///
+/// Internment is currently thread-local.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Name {
     data: Spur,

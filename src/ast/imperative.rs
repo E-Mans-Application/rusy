@@ -1,3 +1,7 @@
+//! Low intermediate representation (LIR) before code gen.
+//! 
+//! This is used in [`crate::transforms::imperative`]
+
 use derive_more::From;
 use indexmap::IndexMap;
 
