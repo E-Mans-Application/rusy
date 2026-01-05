@@ -95,7 +95,7 @@ impl ClockingEnv {
         self.vars
             .get(&name)
             .cloned()
-            .expect("unboud variable should not happen at this point")
+            .expect("unbound variable should not happen at this point")
     }
 }
 
@@ -116,7 +116,7 @@ impl<'i> ClockedExprKind<'i, ClockVar> {
                         arg.unify_clock(env, &acc, head.span())
                     })
                 } else {
-                    Ok(ClockVar::base())
+                    Ok(ClockVar::fresh_clock())
                 }
             }
             ExprKind::Merge(clock, if_true, if_false) => {

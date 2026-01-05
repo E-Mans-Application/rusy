@@ -108,7 +108,7 @@ impl<'i> Parse<'i> for UntypedExpr<'i> {
         }
 
         fn parse_fun_call(input: Pair<'_, Rule>) -> Result<UntypedExprKind<'_>> {
-            match_inner!(input = [Rule::ident as ident, Rule::expr_list as args] => {
+            match_inner!(input = [Rule::ident as ident, Rule::maybe_expr_list as args] => {
                 let name = SpannedName::parse(ident)?;
                 let args = UntypedExpr::parse_list(args.into_inner())?;
 

@@ -85,7 +85,8 @@ un_op   = _{ UMINUS | NOT | PRE }
 bin_op  = _{ ARROW | IMPL | PLUS | MINUS | MUL | DIV | NEQ | GE | GT | LE | LT | EQUAL | AND | OR | MOD | FBY }
 
 expr_list    = { expr ~ (COMMA ~ expr)* }
-fun_call     = { ident ~ LPAREN ~ expr_list? ~ RPAREN }
+maybe_expr_list = { (expr ~ (COMMA ~ expr)*)? }
+fun_call     = { ident ~ LPAREN ~ maybe_expr_list ~ RPAREN }
 typ_cast     = { prim_typ ~ LPAREN ~ expr ~ RPAREN }
 if_then_else = { IF ~ expr ~ THEN ~ expr ~ ELSE ~ expr }
 when_clause  = { WHEN ~ clock_expr | WHENOT ~ ident }

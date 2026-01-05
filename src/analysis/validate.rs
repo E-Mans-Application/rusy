@@ -195,6 +195,12 @@ impl<'i> TypedNode<'i> {
             .body()
             .iter()
             .fold(HashSet::new(), |acc, eq| eq.used_vars(acc));
+        let used_vars = self.local_vars().iter().fold(used_vars, |mut acc, var| {
+            if let Some(annot) = var.clock_annotation() {
+                acc.insert(*annot.clock);
+            }
+            acc
+        });
 
         let warnings =
             self.input_args()
