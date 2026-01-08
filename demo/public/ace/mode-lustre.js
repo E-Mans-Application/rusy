@@ -8,7 +8,7 @@ ace.define("ace/mode/lustre_highlight_rules", ["require","exports","module","ace
                 { token : "comment", regex : "--.*$" },
                 { token : "comment", regex : "\\/\\*", next : "comment_c" },
                 { token : "comment", regex : "\\(\\*", next : "comment_ml" },
-                { token : "keyword", regex : "\\b(node|returns|var|let|tel|pre|fby|and|not|or|if|then|else|div|mod|reset|every|merge|when|on)\\b" },
+                { token : "keyword", regex : "\\b(node|returns|var|let|tel|pre|fby|and|not|or|if|then|else|div|mod|reset|every|merge|when|whenot|on)\\b" },
                 { token : "constant.language", regex : "\\b(true|false)\\b" },
                 { token : "storage.type", regex : "\\b(bool|int|real)\\b" },
                 { token : "comment", regex : "--.*$" }

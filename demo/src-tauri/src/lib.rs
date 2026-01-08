@@ -8,10 +8,29 @@ use quote::ToTokens;
 use rusy_demo_common::{Error, Warnings};
 use rusy_lib::{analysis::AnalyzeOptions, ast::UntypedFile, parser::Parse};
 
+trait CommandExt {
+    fn headless(&mut self) -> &mut Self;
+}
+
+impl CommandExt for Command {
+    #[cfg(windows)]
+    fn headless(&mut self) -> &mut Self {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        self.creation_flags(CREATE_NO_WINDOW)
+    }
+
+    #[cfg(not(windows))]
+    fn headless(&mut self) -> &mut Self {
+        self
+    }
+}
+
 fn format_code(input: &str) -> String {
     let mut child = Command::new("rustfmt")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
+        .headless()
         .spawn()
         .unwrap();
 
