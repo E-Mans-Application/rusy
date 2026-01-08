@@ -12,7 +12,7 @@ extern "C" {
         el: web_sys::HtmlElement,
         lang: &str,
         read_only: bool,
-        on_update: &Closure<dyn Fn(String)>,
+        on_update: &Closure<dyn FnMut(String)>,
     );
 
     #[wasm_bindgen(js_name = updateAceContent)]
@@ -71,21 +71,19 @@ pub fn AceEditor(
     #[prop(into)] language: String,
     #[prop(into)] content: Signal<String>,
     #[prop(into, optional)] annotations: Signal<Vec<Annotation>>,
-    on_update: impl Fn(String) + 'static,
+    mut on_update: impl FnMut(String) + 'static,
     read_only: bool,
     #[prop(into, optional)] class: String,
 ) -> impl IntoView {
     let editor_ref = NodeRef::<Div>::new();
     let is_init = RwSignal::new(false);
+    let on_update = Closure::new(move |new_content: String| on_update(new_content));
     let on_update = StoredValue::new_local(on_update);
 
     Effect::new(move || {
         if let Some(div_ref) = editor_ref.get() {
-            let cb =
-                Closure::new(move |new_content: String| on_update.with_value(|f| f(new_content)));
+            let cb = on_update.read_value();
             init_ace_editor(div_ref.into(), &language, read_only, &cb);
-            cb.forget();
-
             is_init.set(true);
         }
     });

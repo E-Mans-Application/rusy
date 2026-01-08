@@ -24,3 +24,9 @@ serde_json = "1"
 rusy = { path = "../.." }
 quote = "1.0.43"
 rusy_demo_common = { path = "../common" }
+tauri-plugin-dialog = "2"
+tauri-plugin-log = "2"
+log = "0.4.29"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-cli = "2"

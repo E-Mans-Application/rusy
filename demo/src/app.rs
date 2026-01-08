@@ -1,8 +1,9 @@
-use leptos::prelude::*;
-use leptos_use::use_debounce_fn_with_arg;
-
-use crate::commands::invoke_compile;
+use crate::commands::{invoke_compile, invoke_ready};
 use crate::editor::{AceEditor, Annotation, AnnotationKind};
+use crate::events::listen_file_data;
+use leptos::prelude::*;
+use leptos::reactive::spawn_local;
+use leptos_use::use_debounce_fn_with_arg;
 
 #[component]
 pub fn App() -> impl IntoView {
@@ -29,6 +30,16 @@ pub fn App() -> impl IntoView {
     });
 
     let update_code = use_debounce_fn_with_arg(move |new_input| lustre_input.set(new_input), 500.0);
+    let open_file_guard = StoredValue::new_local(None);
+
+    Effect::new(move || {
+        spawn_local(async move {
+            let guard = listen_file_data(move |event| lustre_input.set(event)).await;
+            open_file_guard.set_value(Some(guard));
+
+            invoke_ready().await;
+        });
+    });
 
     view! {
         <main class="container">

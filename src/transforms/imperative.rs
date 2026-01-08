@@ -45,9 +45,13 @@ impl StateBuilder {
         ident
     }
 
+    pub fn attach_field(&mut self, name: Ident, typ: VarType, init: Option<Literal>) {
+        self.inner.insert(name, NodeFieldType::State(typ, init));
+    }
+
     pub fn new_field(&mut self, typ: VarType, init: Option<Literal>) -> Ident {
         let ident = Ident::fresh();
-        self.inner.insert(ident, NodeFieldType::State(typ, init));
+        self.attach_field(ident, typ, init);
         ident
     }
 
@@ -220,7 +224,7 @@ impl AtomicNode {
             if let AtomicExpr::Pre(init, _) = flow.expr() {
                 assert_eq!(flow.lvalues().len(), 1);
                 let (var, typ) = flow.lvalues()[0];
-                let state = env.new_field(typ, *init);
+                env.attach_field(var, typ, *init);
 
                 if let Some(rst) = flow.reset_condition() {
                     let reset_stmts =

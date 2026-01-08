@@ -1,6 +1,7 @@
 mod app;
 mod commands;
 mod editor;
+mod events;
 
 use app::*;
 use leptos::prelude::*;

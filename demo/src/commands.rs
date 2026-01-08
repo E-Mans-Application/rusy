@@ -6,6 +6,9 @@ use wasm_bindgen::prelude::*;
 extern "C" {
     #[wasm_bindgen(js_namespace = ["window", "__TAURI__", "core"], catch)]
     async fn invoke(cmd: &str, args: JsValue) -> Result<JsValue, JsValue>;
+
+    #[wasm_bindgen(js_namespace = ["window", "__TAURI__", "core"], js_name = "invoke")]
+    async fn invoke_infallible(cmd: &str, args: JsValue) -> JsValue;
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -26,4 +29,8 @@ pub async fn invoke_compile(input: &str, check_init: bool) -> Result<(String, Wa
         Ok(result) => Ok(serde_wasm_bindgen::from_value(result).unwrap()),
         Err(error) => Err(serde_wasm_bindgen::from_value(error).unwrap()),
     }
+}
+
+pub async fn invoke_ready() {
+    invoke_infallible("frontend_ready", serde_wasm_bindgen::to_value(&()).unwrap()).await;
 }
