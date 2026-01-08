@@ -1,6 +1,7 @@
 use std::fmt::Display;
 
 use owo_colors::OwoColorize;
+use pest::error::LineColLocation;
 use thiserror::Error;
 
 use crate::{
@@ -84,6 +85,20 @@ impl Error {
         self
     }
 
+    pub fn location(&self) -> Option<LineColLocation> {
+        match &self.variant {
+            ErrorVariant::Spanned(error) => Some(error.line_col.clone()),
+            ErrorVariant::Unspanned(_) => None,
+        }
+    }
+
+    pub fn message(&self) -> String {
+        match &self.variant {
+            ErrorVariant::Spanned(error) => error.variant.message().to_string(),
+            ErrorVariant::Unspanned(message) => message.clone(),
+        }
+    }
+
     pub fn hint(self, message: impl Into<String>, span: Span<'_>) -> Self {
         self.group(Error::new(message, span))
     }
@@ -91,10 +106,15 @@ impl Error {
     pub fn hint_unspanned(self, message: impl Into<String>) -> Self {
         self.group(Error::new_unspanned(message))
     }
+
+    pub fn hints(&self) -> &[Self] {
+        &self.hints
+    }
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+#[derive(Debug, Clone)]
 pub struct Warnings(Vec<Error>);
 
 impl Default for Warnings {

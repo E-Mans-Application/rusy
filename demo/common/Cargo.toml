@@ -1,0 +1,11 @@
+[package]
+name = "rusy_demo_common"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+
+[dependencies]
+pest = "2.8.5"
+serde = { version = "1.0.228", features = ["derive"] }
+rusy = { path = "../.." }

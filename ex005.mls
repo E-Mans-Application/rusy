@@ -1,6 +1,0 @@
-node t(a : int; c : bool) returns (p1 : int; p2 : int)
-let
-  p2 = 0 fby p1;
-  p1 = 0 fby p2
-tel
-
