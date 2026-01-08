@@ -1,5 +1,5 @@
 //! Mid intermediate representation (MIR)
-//! 
+//!
 //! This is used in [`crate::transforms::atomic`]
 
 use std::{
@@ -90,7 +90,10 @@ impl AtomicExpr {
     }
 
     pub fn is_resettable(&self) -> bool {
-        matches!(self, Self::Arrow(_, _) | Self::NodeApp(_, _, _))
+        matches!(
+            self,
+            Self::Arrow(_, _) | Self::NodeApp(_, _, _) | Self::Pre(Some(_), _)
+        )
     }
 
     pub fn arity(&self) -> usize {
