@@ -33,18 +33,10 @@ struct StateBuilder {
 }
 
 impl StateBuilder {
-    fn new(node: &AtomicNode) -> Self {
-        let mut inner = IndexMap::new();
-        for flow in node.flows() {
-            // FIXME
-            // This could be done in a cleaner way
-            if let AtomicExpr::Pre(init, _) = flow.expr() {
-                assert_eq!(flow.lvalues().len(), 1);
-                let (var, typ) = flow.lvalues()[0];
-                inner.insert(var, NodeFieldType::State(typ, *init));
-            }
+    fn new() -> Self {
+        Self {
+            inner: IndexMap::new(),
         }
-        Self { inner }
     }
 
     pub fn new_node(&mut self, name: Name) -> Ident {
@@ -141,27 +133,33 @@ impl AtomicExpr {
 }
 
 impl Flow {
-    fn to_imperative(&self, acc: &mut Block<Ident>, env: &mut StateBuilder) {
+    //FIXME (HOTFIX)
+    fn wrap_reset_cond(
+        cond: Atom<Ident>,
+        reset_stmts: Block<Ident>,
+        env: &StateBuilder,
+    ) -> Block<Ident> {
+        match cond {
+            Atom::Literal(Literal::LitBool(true)) => reset_stmts,
+            Atom::Literal(Literal::LitBool(false)) => Block::empty(),
+            Atom::Literal(_) => unreachable!(),
+            Atom::Ident(ident) => Block::new(vec![Statement::IfThenElse {
+                cond: ident.resolve(env),
+                if_true: reset_stmts,
+                if_false: Block::empty(),
+            }]),
+        }
+    }
+
+    fn to_imperative(&self, env: &mut StateBuilder) -> Block<Ident> {
         let offset = env.len();
         let (expr, updates) = self.expr().to_imperative(env);
 
+        let mut block = Block::empty();
+
         if let Some(rst) = self.reset_condition() {
             let reset_stmts = env.make_reset_statements(offset);
-            match rst {
-                Atom::Literal(Literal::LitBool(true)) => acc.append(reset_stmts),
-                Atom::Literal(Literal::LitBool(false)) => (),
-                Atom::Literal(_) => unreachable!(),
-                Atom::Ident(ident) => {
-                    acc.insert(self.clock().guarded(
-                        Statement::IfThenElse {
-                            cond: ident.resolve(env),
-                            if_true: reset_stmts,
-                            if_false: Block::empty(),
-                        },
-                        env,
-                    ));
-                }
-            }
+            block.append(Self::wrap_reset_cond(rst, reset_stmts, env));
         }
         let lvalues = self
             .lvalues()
@@ -177,15 +175,17 @@ impl Flow {
             expr => Statement::Assign(lvalues, expr),
         };
 
-        acc.insert(self.clock().guarded(stmt, env));
-        acc.append(updates);
+        block.insert(stmt);
+        block.append(updates);
+
+        self.clock().guarded(block, env)
     }
 }
 
 impl Clock {
-    fn guarded(&self, stmt: Statement<Ident>, env: &mut StateBuilder) -> Statement<Ident> {
+    fn guarded(&self, block: Block<Ident>, env: &StateBuilder) -> Block<Ident> {
         if self.is_empty() {
-            stmt
+            block
         } else {
             let (c, val) = self.last().unwrap();
             let c = Ident::Name(*c).resolve(env);
@@ -194,28 +194,44 @@ impl Clock {
             let stmt = if *val {
                 Statement::IfThenElse {
                     cond: c,
-                    if_true: Block::new(vec![stmt]),
+                    if_true: block,
                     if_false: Block::empty(),
                 }
             } else {
                 Statement::IfThenElse {
                     cond: c,
                     if_true: Block::empty(),
-                    if_false: Block::new(vec![stmt]),
+                    if_false: block,
                 }
             };
 
-            parent.guarded(stmt, env)
+            parent.guarded(Block::new(vec![stmt]), env)
         }
     }
 }
 
 impl AtomicNode {
     fn to_imperative(&self) -> ImpNode<Ident> {
-        let mut env = StateBuilder::new(self);
+        let mut env = StateBuilder::new();
         let mut stmts = Block::empty();
+
+        // FIXME - this could be done in a cleaner way
         for flow in self.flows() {
-            flow.to_imperative(&mut stmts, &mut env);
+            if let AtomicExpr::Pre(init, _) = flow.expr() {
+                assert_eq!(flow.lvalues().len(), 1);
+                let (var, typ) = flow.lvalues()[0];
+                let state = env.new_field(typ, *init);
+
+                if let Some(rst) = flow.reset_condition() {
+                    let reset_stmts =
+                        Flow::wrap_reset_cond(rst, env.make_reset_statements(env.len() - 1), &env);
+                    stmts.append(flow.clock().guarded(reset_stmts, &env));
+                }
+            }
+        }
+        for flow in self.flows() {
+            let block = flow.to_imperative(&mut env);
+            stmts.append(block);
         }
         let outputs = self
             .outputs()
