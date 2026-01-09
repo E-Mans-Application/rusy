@@ -8,6 +8,7 @@ pub struct LineColLocation {
     pub col_end: usize,
 }
 
+#[cfg(feature = "backend")]
 impl From<pest::error::LineColLocation> for LineColLocation {
     fn from(value: pest::error::LineColLocation) -> Self {
         match value {
@@ -35,6 +36,7 @@ pub struct Error {
     pub hints: Vec<ErrorDescription>,
 }
 
+#[cfg(feature = "backend")]
 impl From<&rusy_lib::Error> for Error {
     fn from(value: &rusy_lib::Error) -> Self {
         let main = ErrorDescription::from(value);
@@ -44,6 +46,7 @@ impl From<&rusy_lib::Error> for Error {
     }
 }
 
+#[cfg(feature = "backend")]
 impl From<rusy_lib::Error> for Error {
     fn from(value: rusy_lib::Error) -> Self {
         Self::from(&value)
@@ -56,6 +59,7 @@ pub struct ErrorDescription {
     pub span: LineColLocation,
 }
 
+#[cfg(feature = "backend")]
 impl From<&rusy_lib::Error> for ErrorDescription {
     fn from(value: &rusy_lib::Error) -> Self {
         Self {
@@ -68,6 +72,7 @@ impl From<&rusy_lib::Error> for ErrorDescription {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Warnings(pub Vec<Error>);
 
+#[cfg(feature = "backend")]
 impl From<rusy_lib::error::Warnings> for Warnings {
     fn from(value: rusy_lib::error::Warnings) -> Self {
         Self(

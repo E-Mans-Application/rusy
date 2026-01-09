@@ -6,6 +6,9 @@ edition = "2024"
 [lib]
 
 [dependencies]
-pest = "2.8.5"
+pest = { version = "2.8.5", optional = true }
 serde = { version = "1.0.228", features = ["derive"] }
-rusy = { path = "../.." }
+rusy = { path = "../..", optional = true }
+
+[features]
+backend = ["dep:rusy", "dep:pest"]

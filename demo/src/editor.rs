@@ -1,3 +1,5 @@
+use leptos::ev;
+use leptos::ev::WheelEvent;
 use leptos::html::Div;
 use leptos::prelude::*;
 use leptos::web_sys;
@@ -18,8 +20,17 @@ extern "C" {
     #[wasm_bindgen(js_name = updateAceContent)]
     fn update_ace_content(el: web_sys::HtmlElement, new_content: &str);
 
-    #[wasm_bindgen(js_name = setAnnotations)]
+    #[wasm_bindgen(js_name = setAceAnnotations)]
     fn set_ace_annotations(el: web_sys::HtmlElement, annotations: JsValue);
+
+    #[wasm_bindgen(js_name = setAceFontSize)]
+    fn set_ace_font_size(el: web_sys::HtmlElement, size: u32);
+
+    #[wasm_bindgen(js_name = getAceFontSize)]
+    fn get_ace_font_size(el: web_sys::HtmlElement) -> u32;
+
+    #[wasm_bindgen(js_name = isAceFocused)]
+    fn is_ace_focused(el: web_sys::HtmlElement) -> bool;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -81,10 +92,12 @@ pub fn AceEditor(
     let on_update = StoredValue::new_local(on_update);
 
     Effect::new(move || {
-        if let Some(div_ref) = editor_ref.get() {
-            let cb = on_update.read_value();
-            init_ace_editor(div_ref.into(), &language, read_only, &cb);
-            is_init.set(true);
+        if !is_init.get_untracked() {
+            if let Some(div_ref) = editor_ref.get() {
+                let cb = on_update.read_value();
+                init_ace_editor(div_ref.into(), &language, read_only, &cb);
+                is_init.set(true);
+            }
         }
     });
 
@@ -107,6 +120,23 @@ pub fn AceEditor(
             }
         }
     });
+
+    let handler = window_event_listener(ev::wheel, move |ev: WheelEvent| {
+        if ev.ctrl_key() {
+            if let Some(div_ref) = editor_ref.get_untracked() {
+                if is_ace_focused(div_ref.clone().into()) {
+                    let current_size = get_ace_font_size(div_ref.clone().into());
+
+                    let delta = ev.delta_y();
+                    let size_change = (-delta * 0.05).ceil() as i32;
+                    let new_size = current_size.saturating_add_signed(size_change);
+
+                    set_ace_font_size(div_ref.into(), new_size.clamp(6, 72));
+                }
+            }
+        }
+    });
+    on_cleanup(|| handler.remove());
 
     view! { <div class=class node_ref=editor_ref></div> }
 }

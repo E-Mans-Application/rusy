@@ -63,22 +63,15 @@ pub fn App() -> impl IntoView {
                 </div>
 
                 <div class="column greedy full-h padded">
-                    <Suspense
-                        fallback=move || view! { <p>"Compiling..."</p> }
-                    >
-                        {move || Suspend::new(async move {
-                            let output = compiled_rust.await;
-                            view! {
-                                <AceEditor
-                                    content=output
-                                    on_update=|_| {}
-                                    language="rust"
-                                    read_only=true
-                                    class="greedy full-h"
-                                />
-                            }
-                        })}
-                    </Suspense>
+                    <Transition fallback=move || view! { <p>Chargement...</p> }>
+                        <AceEditor
+                            content=move || compiled_rust.get().unwrap_or_else(|| "Compilation...".to_string())
+                            on_update=|_| {}
+                            language="rust"
+                            read_only=true
+                            class="greedy full-h"
+                        />
+                    </Transition>
                 </div>
             </div>
         </main>

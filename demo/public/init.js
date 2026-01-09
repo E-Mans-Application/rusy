@@ -1,23 +1,20 @@
 
 window.initAceEditor = (el, lang, readOnly, onUpdate) => {
-    // Initialisation sur l'élément DOM
     const editor = ace.edit(el);
 
     editor.session.setMode('ace/mode/' + lang);
     editor.setReadOnly(readOnly);
 
-    // Options de l'éditeur
     editor.setOptions({
-        fontSize: "14px",
+        fontSize: "16px",
         fontFamily: "Fira Code, monospace",
         showPrintMargin: false,
         displayIndentGuides: true,
-        // Si c'est l'affichage B (lecture seule), on peut vouloir cacher le curseur
         highlightActiveLine: !readOnly,
         highlightGutterLine: !readOnly
     });
+    editor.setFontSize(16);
 
-    // Événement de changement (uniquement si ce n'est pas en lecture seule)
     if (!readOnly) {
         editor.on('change', () => {
             const content = editor.getValue();
@@ -32,8 +29,7 @@ window.initAceEditor = (el, lang, readOnly, onUpdate) => {
 window.updateAceContent = (el, newContent) => {
     if (el && el.aceEditor) {
         const editor = el.aceEditor;
-        if (editor.getValue() !== newContent) {
-            // Le -1 empêche de sélectionner tout le texte après mise à jour
+        if (editor.getValue() != newContent) {
             editor.setValue(newContent, -1);
         }
     }
@@ -45,7 +41,7 @@ const markerClass = {
     "info": "ace-marker-info"
 };
 
-window.setAnnotations = (el, annotations) => {
+window.setAceAnnotations = (el, annotations) => {
     if (el && el.aceEditor) {
         const editor = el.aceEditor;
         const session = editor.getSession();
@@ -78,8 +74,28 @@ window.setAnnotations = (el, annotations) => {
     }
 };
 
+window.getAceFontSize = (el) => {
+    if (el && el.aceEditor) {
+        const editor = el.aceEditor;
+        return editor.getFontSize();
+    }
+};
+
+window.setAceFontSize = (el, size) => {
+    if (el && el.aceEditor) {
+        const editor = el.aceEditor;
+        editor.setFontSize(size);
+    }
+}
+
+window.isAceFocused = (el) => {
+    if (el && el.aceEditor) {
+        const editor = el.aceEditor;
+        return editor.isFocused();
+    }
+}
+
 window.addEventListener('resize', function () {
-    // On trouve tous les éditeurs sur la page et on les force à se rafraîchir
     const editors = document.querySelectorAll('.ace_editor');
     editors.forEach(el => {
         if (el.env && el.env.editor) {
