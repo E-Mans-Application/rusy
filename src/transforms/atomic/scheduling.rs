@@ -1,6 +1,12 @@
 use std::collections::VecDeque;
 
-use crate::ast::atomic::{AtomicExpr, AtomicFile, AtomicNode, Flow, Flows};
+use crate::{
+    ast::{
+        Ident,
+        atomic::{AtomicExpr, AtomicFile, AtomicNode, Flow, Flows},
+    },
+    transforms::atomic::Atom,
+};
 
 impl Flow {
     pub fn is_pre_update(&self) -> bool {
@@ -76,9 +82,56 @@ impl Flows {
             }
         }
 
-        assert_eq!(scheduled.len(), self.len(), "causality violation");
+        // Scheduling can be stuck because of cycles of "pre".
+        // Those cycles are created because of how we treat dependencies of "pre" (see [`Graph::new`]).
+        if scheduled.len() < self.len() {
+            let remaining = in_degree
+                .iter()
+                .enumerate()
+                .filter(|(_, d)| **d > 0)
+                .map(|(i, _)| self[i].clone());
+            for flow in Self::break_pre_cycle(remaining).schedule() {
+                scheduled.insert(flow);
+            }
+        }
 
         scheduled
+    }
+
+    /// Breaks cycles of "pre" by introducing intermediary variables
+    ///
+    /// This transforms `x = pre y; y = pre x` into `tmp = pre y; x = tmp; y = pre x`, which can be scheduled.
+    ///
+    /// This only breaks the first cycle. If scheduling is still stuck you may need to call this again.
+    fn break_pre_cycle<I>(mut iter: I) -> Flows
+    where
+        I: Iterator<Item = Flow>,
+    {
+        let mut flows = Flows::new();
+
+        let flow = iter.next().expect("there's no cycle to break");
+        // all "pre" have arity 1 after atomization
+        assert_eq!(flow.lvalues().len(), 1, "causality violation");
+
+        let (_, typ) = flow.lvalues()[0];
+
+        let ident = Ident::fresh();
+        flows.insert(Flow::new(
+            vec![(ident, typ)],
+            flow.expr().clone(),
+            flow.clock(),
+        ));
+        flows.insert(Flow::new(
+            flow.lvalues().to_vec(),
+            Atom::Ident(ident).into(),
+            flow.clock(),
+        ));
+
+        for flow in iter {
+            flows.insert(flow);
+        }
+
+        flows
     }
 }
 
